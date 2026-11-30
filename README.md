@@ -511,7 +511,7 @@ git clone https://github.com/ISPFatec-Baldan/projetoispbaldan.git
 Entre na pasta do projeto:
 
 ```bash
-cd projetoispbaldan/ISP02
+cd projetoispbaldan/
 ```
 
 ## Configuração do Google Cloud Firestore
@@ -615,7 +615,7 @@ Contém a solução utilizada para abrir e administrar o projeto pelo Visual Stu
 
 ---
 
-# 10. Equipe de desenvolvimento
+# Equipe de desenvolvimento
 
 Projeto desenvolvido por estudantes do curso de Desenvolvimento de Software Multiplataforma da Fatec Matão, em parceria com a empresa Baldan.
 
@@ -648,7 +648,7 @@ Projeto desenvolvido por estudantes do curso de Desenvolvimento de Software Mult
 
 ---
 
-# 12. Considerações finais
+# Considerações finais
 
 O ISP foi desenvolvido para centralizar e facilitar o gerenciamento das inspeções de segurança periódicas da Baldan.
 
