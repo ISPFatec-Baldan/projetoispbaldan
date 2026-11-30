@@ -1,0 +1,28 @@
+﻿@model ProjetoISP.Baldan.Models.PlanosAcao.PlanoFormViewModel
+
+@{
+    ViewData["Title"] = "Editar plano de ação";
+    Layout = "_LayoutISP";
+}
+
+<link rel="stylesheet" href="~/css/planos.css" asp-append-version="true" />
+
+<nav class="trilha" aria-label="Trilha de navegação">
+    <a asp-action="Index">Planos de ação</a><span>/</span>
+    <a asp-action="Details" asp-route-id="@Model.Id">Plano</a><span>/</span>Editar
+</nav>
+
+<partial name="_Mensagens" />
+
+<div class="pagina-topo">
+    <div>
+        <h1 class="pagina-titulo">Editar plano de ação</h1>
+        <p class="pagina-sub">Um plano em ajuste volta para análise ao ser salvo.</p>
+    </div>
+</div>
+
+<partial name="_Form" model="Model" />
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

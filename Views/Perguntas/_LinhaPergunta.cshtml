@@ -1,0 +1,87 @@
+﻿@model ProjetoISP.Baldan.Models.Checklist.PerguntaItem
+
+@{
+    var linha = Model;
+    var item = linha.Item;
+    var ultimos = ViewData["Ultimos"] ?? 10;
+    var idsMarcados = string.Join(",", linha.Vinculos.Where(v => v.Situacao != "saindo").Select(v => v.IdChecklist));
+    var nomesVinculados = string.Join("|", linha.Vinculos.Select(v => v.NomeChecklist));
+}
+
+<li class="pergunta @(item.Ativo ? "" : "pergunta-inativa")" data-texto="@item.DescricaoPergunta.ToLowerInvariant()">
+    <div class="pergunta-conteudo">
+        <p class="pergunta-texto">@item.DescricaoPergunta</p>
+
+        <div class="pergunta-meta">
+            <span class="selo selo-neutro">@linha.NomeTopico</span>
+            <span>v@item.Versao</span>
+            <span>&middot; criada em @item.DataCriacao.ToDateTime().ToLocalTime().ToString("dd/MM/yyyy")</span>
+            @if (!item.Ativo)
+            {
+                <span class="selo selo-neutro">Desativada</span>
+            }
+            @if (linha.AvisoNaoAplicavel)
+            {
+                <span class="selo selo-alerta" title="Considere revisar ou desativar esta pergunta.">
+                    <span aria-hidden="true">⚠</span>
+                    Não aplicável nos últimos @ultimos checklists
+                </span>
+            }
+        </div>
+
+        <div class="chips pergunta-checklists">
+            @if (!linha.Vinculos.Any())
+            {
+                <span class="chips-rotulo">Sem checklist</span>
+            }
+            else
+            {
+                @foreach (var vinculo in linha.Vinculos)
+                {
+                    @if (vinculo.Situacao == "entrando")
+                    {
+                        <span class="chip chip-entra" title="Começa a valer em @vinculo.Desde?.ToString("dd/MM/yyyy")">@vinculo.NomeChecklist &middot; entra @vinculo.Desde?.ToString("dd/MM")</span>
+                    }
+                    else if (vinculo.Situacao == "saindo")
+                    {
+                        <span class="chip chip-sai" title="Sai do checklist em @vinculo.Ate?.ToString("dd/MM/yyyy")">@vinculo.NomeChecklist &middot; sai @vinculo.Ate?.ToString("dd/MM")</span>
+                    }
+                    else
+                    {
+                        <span class="chip">@vinculo.NomeChecklist</span>
+                    }
+                }
+            }
+        </div>
+    </div>
+
+    <div class="pergunta-acoes">
+        @if (item.Ativo)
+        {
+            <button type="button" class="btn-icone" title="Editar pergunta" aria-label="Editar pergunta"
+                    data-bs-toggle="modal" data-bs-target="#modalEditar"
+                    data-id="@item.Id" data-texto="@item.DescricaoPergunta"
+                    data-topico="@item.IdTopico" data-checklists="@idsMarcados">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 20l1-5L16 4l4 4L9 19z" />
+                    <path d="M14 6l4 4" />
+                </svg>
+            </button>
+            <button type="button" class="btn-icone btn-icone-perigo" title="Excluir pergunta" aria-label="Excluir pergunta"
+                    data-bs-toggle="modal" data-bs-target="#modalRemover"
+                    data-id="@item.Id" data-texto="@item.DescricaoPergunta"
+                    data-modo="@(linha.EmUso ? "desativar" : "excluir")" data-nomes="@nomesVinculados">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+                    <path d="M6 6l12 12M18 6 6 18" />
+                </svg>
+            </button>
+        }
+        else
+        {
+            <form asp-action="Reativar" method="post">
+                <input type="hidden" name="id" value="@item.Id" />
+                <button type="submit" class="btn btn-sm btn-outline-primary">Reativar</button>
+            </form>
+        }
+    </div>
+</li>

@@ -1,0 +1,122 @@
+﻿@model ProjetoISP.Baldan.Models.PlanosAcao.PlanoFormViewModel
+
+@{
+    var urlFoto = Model.Contexto?.UrlFoto;
+    bool fotoValida = Uri.TryCreate(urlFoto, UriKind.Absolute, out var uri)
+                      && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+}
+
+<form method="post" asp-action="@(Model.EhEdicao ? "Edit" : "Create")" asp-route-id="@Model.Id">
+    <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+
+    <div class="detalhe-plano">
+        <div>
+            @if (Model.EhEdicao && !string.IsNullOrWhiteSpace(Model.ObservacaoAnalise))
+            {
+                <div class="caixa-ajuste"><strong>Ajuste solicitado:</strong> @Model.ObservacaoAnalise</div>
+            }
+
+            @if (Model.Contexto is { } origem)
+            {
+                <input type="hidden" name="Dados.IdResultadoInspecao" value="@origem.IdResultado" />
+                <div class="caixa-origem">
+                    <p><strong>Não conformidade:</strong> @origem.Pergunta</p>
+                    <p><strong>Inspeção:</strong> @origem.Setor, @origem.DataInspecao</p>
+                    @if (!string.IsNullOrWhiteSpace(origem.Observacoes))
+                    {
+                        <p><strong>Observações:</strong> @origem.Observacoes</p>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="mb-3">
+                    <label for="Dados_IdResultadoInspecao" class="form-label">Não conformidade</label>
+                    <select id="Dados_IdResultadoInspecao" name="Dados.IdResultadoInspecao" asp-items="(SelectList)ViewBag.Resultados" class="form-select">
+                        <option value="">Selecione...</option>
+                    </select>
+                    <span asp-validation-for="Dados.IdResultadoInspecao" class="text-danger"></span>
+                </div>
+            }
+
+            <div class="mb-3">
+                <label asp-for="Dados.CausaNaoConformidade" class="form-label">Qual foi a causa da não conformidade?</label>
+                <textarea asp-for="Dados.CausaNaoConformidade" class="form-control" rows="3" maxlength="600"></textarea>
+                <span asp-validation-for="Dados.CausaNaoConformidade" class="text-danger"></span>
+            </div>
+
+            <div class="mb-3">
+                <label asp-for="Dados.AcaoCorretiva" class="form-label">O que será feito?</label>
+                <textarea asp-for="Dados.AcaoCorretiva" class="form-control" rows="3" maxlength="600"></textarea>
+                <span asp-validation-for="Dados.AcaoCorretiva" class="text-danger"></span>
+            </div>
+
+            <div class="mb-3">
+                <label asp-for="Dados.ComoSeraRealizada" class="form-label">Como será realizada a ação?</label>
+                <textarea asp-for="Dados.ComoSeraRealizada" class="form-control" rows="3" maxlength="600"></textarea>
+                <span asp-validation-for="Dados.ComoSeraRealizada" class="text-danger"></span>
+            </div>
+
+            <div class="mb-3">
+                <label asp-for="Dados.OndeSeraRealizada" class="form-label">Onde será realizada?</label>
+                <input asp-for="Dados.OndeSeraRealizada" class="form-control" maxlength="200" />
+                <span asp-validation-for="Dados.OndeSeraRealizada" class="text-danger"></span>
+            </div>
+
+            <div class="row">
+                <div class="col-sm-5 mb-3">
+                    <label for="Dados_Prazo" class="form-label">Qual o prazo?</label>
+                    <input type="date" id="Dados_Prazo" name="Dados.Prazo" class="form-control"
+                           value="@(Model.Dados.Prazo?.ToString("yyyy-MM-dd"))" />
+                    <span asp-validation-for="Dados.Prazo" class="text-danger"></span>
+                </div>
+                <div class="col-sm-7 mb-3">
+                    <label asp-for="Dados.IdResponsavelUsuario" class="form-label">Quem será o responsável?</label>
+                    <select asp-for="Dados.IdResponsavelUsuario" asp-items="(SelectList)ViewBag.Responsaveis" class="form-select">
+                        <option value="">Selecione...</option>
+                    </select>
+                    <span asp-validation-for="Dados.IdResponsavelUsuario" class="text-danger"></span>
+                </div>
+            </div>
+
+            <div class="row">
+                <div class="col-sm-5 mb-3">
+                    <label for="Dados_CustoEstimado" class="form-label">Qual o custo estimado? (R$)</label>
+                    <input type="number" step="0.01" min="0" id="Dados_CustoEstimado" name="Dados.CustoEstimado" class="form-control"
+                           value="@Model.Dados.CustoEstimado" />
+                    <span asp-validation-for="Dados.CustoEstimado" class="text-danger"></span>
+                </div>
+                <div class="col-sm-7 mb-3">
+                    <label asp-for="Dados.CustoDetalhe" class="form-label">Detalhe do custo (opcional)</label>
+                    <input asp-for="Dados.CustoDetalhe" class="form-control" maxlength="200" placeholder="Ex.: peças de reposição e materiais" />
+                </div>
+            </div>
+        </div>
+
+        <div>
+            <h2 class="painel-titulo mb-2">Imagem anexada:</h2>
+            <div class="foto-anexa">
+                @if (fotoValida)
+                {
+                    <img src="@urlFoto" alt="Imagem anexada à não conformidade" referrerpolicy="no-referrer" />
+                }
+                else
+                {
+                    <div class="foto-vazia">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="3" y="4" width="18" height="16" rx="2" />
+                            <circle cx="9" cy="10" r="1.6" />
+                            <path d="m21 16-5-5-8 8" />
+                        </svg>
+                        A imagem vem da resposta do checklist
+                    </div>
+                }
+            </div>
+
+            <div class="acoes-plano">
+                <a asp-action="@(Model.EhEdicao ? "Details" : "Index")" asp-route-id="@Model.Id" class="btn btn-outline-secondary">Cancelar</a>
+                <button type="submit" class="btn btn-primary">@(Model.EhEdicao ? "Salvar e enviar" : "Criar plano")</button>
+            </div>
+        </div>
+    </div>
+</form>
