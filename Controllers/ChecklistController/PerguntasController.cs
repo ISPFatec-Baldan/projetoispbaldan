@@ -58,6 +58,7 @@ namespace ProjetoISP.Baldan.Controllers
             var vinculosAbertos = (await Vinculos.GetSnapshotAsync()).Documents
                 .Select(d => d.ConvertTo<ChecklistPergunta>())
                 .Where(v => v.VigenteAte == null || v.VigenteAte.Value.ToDateTime() > agora)
+                .Where(v => !string.IsNullOrWhiteSpace(v.IdModeloChecklist))
                 .Where(v => rotulos.ContainsKey(v.IdModeloChecklist))
                 .ToList();
 
