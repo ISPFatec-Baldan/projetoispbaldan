@@ -1,0 +1,27 @@
+﻿@model ProjetoISP.Baldan.Models.PlanosAcao.PlanoFormViewModel
+
+@{
+    ViewData["Title"] = "Novo plano de ação";
+    Layout = "_LayoutISP";
+}
+
+<link rel="stylesheet" href="~/css/planos.css" asp-append-version="true" />
+
+<nav class="trilha" aria-label="Trilha de navegação">
+    <a asp-action="Index">Planos de ação</a><span>/</span>Novo plano
+</nav>
+
+<partial name="_Mensagens" />
+
+<div class="pagina-topo">
+    <div>
+        <h1 class="pagina-titulo">Novo plano de ação</h1>
+        <p class="pagina-sub">Plano 5W2H para tratar uma não conformidade. Ele entra como <strong>Pendente</strong> e segue para análise.</p>
+    </div>
+</div>
+
+<partial name="_Form" model="Model" />
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

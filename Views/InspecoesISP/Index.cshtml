@@ -1,0 +1,144 @@
+﻿@model ProjetoISP.Baldan.Models.Inspecoes.InspecoesIndexViewModel
+@using ProjetoISP.Baldan.Models.Inspecoes
+
+@{
+    ViewData["Title"] = "Inspeções";
+    Layout = "_LayoutISP";
+}
+
+<link rel="stylesheet" href="~/css/inspecoes.css" asp-append-version="true" />
+
+<partial name="_Mensagens" />
+
+<div class="pagina-topo">
+    <div>
+        <h1 class="pagina-titulo">Inspeções</h1>
+        <p class="pagina-sub">
+            Respostas dos funcionários, enviadas pelo celular. Cada setor faz <strong>uma inspeção por semana</strong>
+            com o checklist ativo.
+        </p>
+    </div>
+    <a asp-action="Create" class="btn btn-outline-primary" title="No dia a dia, a inspeção é iniciada pelo celular">+ Nova inspeção (teste)</a>
+</div>
+
+<p class="aviso-checklist">
+    Checklist ativo:
+    @if (Model.ChecklistAtivo != null)
+    {
+        <span class="selo selo-sucesso">@Model.ChecklistAtivo</span>
+    }
+    else
+    {
+        <span class="selo selo-alerta">nenhum</span>
+        <a asp-controller="ModeloChecklist" asp-action="Index">Ative um checklist</a>
+    }
+</p>
+
+<form method="get" asp-action="Index" class="filtros-inspecoes" id="formFiltros">
+    <div class="filtro-ordem">
+        <label for="periodo">Período:</label>
+        <select id="periodo" name="periodo" class="form-select">
+            <option value="semana" selected="@(Model.Periodo == "semana")">Esta semana</option>
+            <option value="mes" selected="@(Model.Periodo == "mes")">Este mês</option>
+            <option value="todas" selected="@(Model.Periodo == "todas")">Todas</option>
+        </select>
+    </div>
+
+    <div class="filtro-ordem">
+        <label for="idSetor">Setor:</label>
+        <select id="idSetor" name="idSetor" class="form-select">
+            <option value="">Todos</option>
+            @foreach (var setor in Model.Setores)
+            {
+                <option value="@setor.Id" selected="@(Model.IdSetor == setor.Id)">@setor.Nome</option>
+            }
+        </select>
+    </div>
+
+    <div class="filtro-ordem">
+        <label for="status">Situação:</label>
+        <select id="status" name="status" class="form-select">
+            <option value="">Todas</option>
+            @foreach (var s in StatusInspecao.Todos)
+            {
+                <option value="@s" selected="@(Model.Status == s)">@s</option>
+            }
+        </select>
+    </div>
+
+    <div class="form-check">
+        <input class="form-check-input" type="checkbox" id="ncs" name="ncs" value="true" checked="@Model.ApenasNaoConformes" />
+        <label class="form-check-label" for="ncs">Só com não conformidade</label>
+    </div>
+</form>
+
+<div class="painel p-0">
+    @if (!Model.Inspecoes.Any())
+    {
+        <p class="vazio">Nenhuma inspeção encontrada com esses filtros.</p>
+    }
+    else
+    {
+        <table class="tabela-isp">
+            <thead>
+                <tr>
+                    <th>Início</th>
+                    <th>Setor</th>
+                    <th>Inspetor</th>
+                    <th>Checklist</th>
+                    <th>Progresso</th>
+                    <th>Não conf.</th>
+                    <th>Conformidade</th>
+                    <th>Situação</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var linha in Model.Inspecoes)
+                {
+                    var percentual = linha.TotalPerguntas == 0 ? 0 : Math.Min(100, linha.Respondidas * 100 / linha.TotalPerguntas);
+                    var seloStatus = linha.Status switch
+                    {
+                        StatusInspecao.Finalizada => "selo-sucesso",
+                        StatusInspecao.EmAndamento => "selo-alerta",
+                        _ => "selo-neutro"
+                    };
+                    <tr>
+                        <td>@linha.Inicio.ToString("dd/MM/yyyy HH:mm")</td>
+                        <td class="fw-semibold">@linha.Setor</td>
+                        <td>@linha.Inspetor</td>
+                        <td>@linha.Checklist</td>
+                        <td>
+                            <div class="progresso">
+                                <div class="progresso-trilho"><div class="progresso-barra @(percentual == 100 ? "completa" : "")" style="width: @(percentual)%"></div></div>
+                                <span>@linha.Respondidas/@linha.TotalPerguntas</span>
+                            </div>
+                        </td>
+                        <td>
+                            @if (linha.NaoConformes > 0)
+                            {
+                                <span class="selo selo-perigo">@linha.NaoConformes</span>
+                            }
+                            else
+                            {
+
+                                <span class="text-muted">—</span>
+                            }
+                        </td>
+                        <td>@(linha.Taxa is { } taxa ? $"{taxa:0}%" : "—")</td>
+                        <td><span class="selo @seloStatus">@linha.Status</span></td>
+                        <td class="acoes"><a asp-action="Details" asp-route-id="@linha.Id" class="btn btn-sm btn-outline-primary">Abrir</a></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@section Scripts {
+    <script>
+        document.querySelectorAll('#formFiltros select, #formFiltros input[type="checkbox"]').forEach(function (campo) {
+            campo.addEventListener('change', function () { document.getElementById('formFiltros').submit(); });
+        });
+    </script>
+}

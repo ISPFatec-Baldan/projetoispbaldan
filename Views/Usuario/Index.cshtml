@@ -1,0 +1,17 @@
+@model IEnumerable<ProjetoISP.Baldan.Models.Acesso.Usuario>
+@{
+    ViewData["Title"] = "Usuários";
+    Layout = "_LayoutISP";
+    var setores = (Dictionary<string,string>)ViewBag.NomesSetores;
+}
+<div class="pagina-topo"><div><h1 class="pagina-titulo">Usuários</h1><p class="pagina-sub">Usuários cadastrados no sistema.</p></div></div>
+<partial name="_Mensagens" />
+<div class="painel-cadastro">
+@if (!Model.Any()) { <p class="vazio">Nenhum usuário cadastrado.</p> }
+else {
+<table class="table table-striped align-middle">
+<thead><tr><th>Nome</th><th>Cargo</th><th>E-mail</th><th>Perfil</th><th>Setor</th></tr></thead>
+<tbody>@foreach(var item in Model) { <tr><td>@item.Nome</td><td>@item.Cargo</td><td>@item.Email</td><td>@item.PerfilAcesso</td><td>@(setores.TryGetValue(item.IdSetor ?? "",out var nome) ? nome : "—")</td></tr> }</tbody>
+</table>
+}
+</div>

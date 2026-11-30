@@ -1,0 +1,358 @@
+﻿@model ProjetoISP.Baldan.Models.Checklist.PerguntasViewModel
+@using ProjetoISP.Baldan.Models.Checklist
+
+@{
+    ViewData["Title"] = "Perguntas";
+    Layout = "_LayoutISP";
+    ViewData["Ultimos"] = Model.UltimosChecklists;
+}
+
+@* Estilos só desta tela (carregam depois do isp.css) *@
+<link rel="stylesheet" href="~/css/perguntas.css" asp-append-version="true" />
+<link rel="stylesheet" href="~/css/checklists.css" asp-append-version="true" />
+
+<partial name="_Mensagens" />
+
+<div class="pagina-topo">
+    <div>
+        <h1 class="pagina-titulo">Perguntas</h1>
+        <p class="pagina-sub">
+            @Model.TotalAtivas @(Model.TotalAtivas == 1 ? "pergunta ativa" : "perguntas ativas")
+            @if (Model.TotalDesativadas > 0)
+            {
+                <text>&middot; @Model.TotalDesativadas desativada(s)</text>
+            }
+        </p>
+    </div>
+
+    <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalTopico">
+            Adicionar tópico
+        </button>
+        <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalCadastrar">
+            + Cadastrar nova pergunta
+        </button>
+    </div>
+</div>
+
+@* ===== Checklists (Checklist > Tópico > Perguntas) ===== *@
+<div class="barra-checklists" aria-label="Checklists">
+    @foreach (var cartao in Model.ChecklistCartoes)
+    {
+        var escolhido = Model.IdChecklistSelecionado == cartao.Id;
+        <a asp-action="Index" asp-route-idChecklist="@cartao.Id" class="cartao-checklist @(escolhido ? "selecionado" : "")"
+           aria-current="@(escolhido ? "page" : null)">
+            <span class="situacao"><i class="bolinha-status @SituacaoChecklist.Classe(cartao.Situacao)"></i> @cartao.Situacao</span>
+            <p class="cartao-checklist-nome">@cartao.Nome <span class="selo selo-neutro">v@cartao.Versao</span></p>
+            <p class="cartao-checklist-meta">
+                @cartao.TotalPerguntas @(cartao.TotalPerguntas == 1 ? "pergunta" : "perguntas")
+                @if (cartao.Situacao == SituacaoChecklist.Agendado)
+                {
+                    <text>&middot; começa em @cartao.Desde?.ToString("dd/MM")</text>
+                }
+                else if (cartao.Situacao == SituacaoChecklist.Ativo && cartao.Ate != null)
+                {
+
+                    <text>&middot; sai em @cartao.Ate?.ToString("dd/MM")</text>
+                }
+            </p>
+        </a>
+    }
+
+    <a asp-action="Index" asp-route-idChecklist="todas" class="cartao-checklist @(Model.IdChecklistSelecionado == "" ? "selecionado" : "")"
+       aria-current="@(Model.IdChecklistSelecionado == "" ? "page" : null)">
+        <span class="situacao">Banco de perguntas</span>
+        <p class="cartao-checklist-nome">Todas as perguntas</p>
+        <p class="cartao-checklist-meta">@Model.TotalBanco no total</p>
+    </a>
+</div>
+
+@if (!Model.ChecklistCartoes.Any())
+{
+    <p class="texto-ajuda">Nenhum checklist cadastrado ainda. Crie um em <a asp-controller="ModeloChecklist" asp-action="Index">Checklists</a>.</p>
+}
+
+<p class="modal-aviso mb-3">
+    Os checklists são respondidos <strong>por semana</strong>. Em um checklist <strong>ativo</strong>, incluir ou retirar uma
+    pergunta passa a valer <strong>@Model.TextoVigencia</strong>. Em checklist <strong>rascunho ou agendado</strong> (ainda sem uso),
+    a mudança vale na hora.
+</p>
+
+@* ===== Pesquisa e filtros ===== *@
+<form method="get" asp-action="Index" class="barra-filtros filtros-perguntas" id="formFiltros">
+    <input type="hidden" name="idChecklist" value="@(Model.IdChecklistSelecionado == "" ? "todas" : Model.IdChecklistSelecionado)" />
+    <div class="campo-busca">
+        <label for="busca" class="visually-hidden">Pesquisar pergunta</label>
+        <input id="busca" type="search" class="form-control" placeholder="Pesquisar pergunta..." autocomplete="off" />
+    </div>
+
+    <div class="filtros-selects">
+        <div class="filtro-ordem">
+            <label for="ordem">Ordenar:</label>
+            <select id="ordem" name="ordem" class="form-select">
+                <option value="recentes" selected="@(Model.Ordem == "recentes")">Mais recentes</option>
+                <option value="antigas" selected="@(Model.Ordem == "antigas")">Mais antigas</option>
+                <option value="alfabetica" selected="@(Model.Ordem == "alfabetica")">Ordem alfabética</option>
+            </select>
+        </div>
+
+        <div class="filtro-ordem">
+            <label for="situacao">Mostrar:</label>
+            <select id="situacao" name="situacao" class="form-select">
+                <option value="ativas" selected="@(Model.Situacao == "ativas")">Ativas</option>
+                <option value="aviso" selected="@(Model.Situacao == "aviso")">Com aviso de recorrência</option>
+                <option value="semchecklist" selected="@(Model.Situacao == "semchecklist")">Sem checklist</option>
+                <option value="desativadas" selected="@(Model.Situacao == "desativadas")">Desativadas</option>
+            </select>
+        </div>
+
+        <div class="filtro-ordem">
+            <label for="agrupar">Agrupar:</label>
+            <select id="agrupar" name="agrupar" class="form-select">
+                <option value="nao" selected="@(Model.Agrupar == null)">Sem agrupar</option>
+                <option value="topico" selected="@(Model.Agrupar == "topico")">Por tópico</option>
+            </select>
+        </div>
+
+        <div class="filtro-ordem">
+            <label for="idTopico">Tópico:</label>
+            <select id="idTopico" name="idTopico" class="form-select">
+                <option value="">Todos</option>
+                @foreach (var topico in Model.Topicos)
+                {
+                    <option value="@topico.Id" selected="@(Model.IdTopico == topico.Id)">@topico.Nome</option>
+                }
+            </select>
+        </div>
+    </div>
+</form>
+
+@if (!Model.Perguntas.Any())
+{
+    <div class="painel vazio">
+        @(Model.TotalAtivas + Model.TotalDesativadas == 0
+            ? "Nenhuma pergunta cadastrada. Use \"Cadastrar nova pergunta\" para começar."
+            : "Nenhuma pergunta encontrada com esses filtros.")
+</div>
+}
+else
+{
+    @if (Model.Agrupar == "topico")
+    {
+        foreach (var grupo in Model.Perguntas.GroupBy(l => l.NomeTopico).OrderBy(g => g.Key))
+        {
+            <details class="grupo-topico" open>
+                <summary>
+                    <span class="grupo-nome">@grupo.Key</span>
+                    <span class="selo selo-neutro">@grupo.Count()</span>
+                </summary>
+                <ul class="lista-perguntas">
+                    @foreach (var linha in grupo)
+                    {
+                        <partial name="_LinhaPergunta" model="linha" />
+                    }
+                </ul>
+            </details>
+        }
+    }
+    else
+    {
+        <ul class="lista-perguntas">
+            @foreach (var linha in Model.Perguntas)
+            {
+                <partial name="_LinhaPergunta" model="linha" />
+            }
+        </ul>
+    }
+
+    <p id="semResultados" class="vazio" hidden>Nenhuma pergunta encontrada para essa busca.</p>
+}
+
+@* ===== Janela: cadastrar nova pergunta ===== *@
+<div class="modal fade" id="modalCadastrar" tabindex="-1" aria-labelledby="tituloCadastrar" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <form class="modal-content" asp-action="Cadastrar" method="post">
+            <div class="modal-header">
+                <h2 class="modal-title" id="tituloCadastrar">Cadastrar nova pergunta</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <label for="cadTexto" class="form-label">Pergunta</label>
+                <textarea id="cadTexto" name="descricao" class="form-control" rows="3" maxlength="500" required></textarea>
+
+                <div class="row g-4 mt-1">
+                    <div class="col-md-7">
+                        <p class="form-label mb-1">Checklists da pergunta</p>
+                        <p class="texto-ajuda">Isso também pode ser feito depois, editando a pergunta. Em checklist ativo, vale @Model.TextoVigencia.</p>
+                        <div class="lista-checklists">
+                            @if (!Model.Checklists.Any())
+                            {
+                                <span class="chips-rotulo">Nenhum checklist ativo cadastrado.</span>
+                            }
+                            @foreach (var checklist in Model.Checklists)
+                            {
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="idsChecklists" value="@checklist.Id" id="cad_@checklist.Id"
+                                           checked="@(checklist.Id == Model.IdChecklistSelecionado)" />
+                                    <label class="form-check-label" for="cad_@checklist.Id">
+                                        <i class="bolinha-status @SituacaoChecklist.Classe(checklist.Situacao)"></i> @checklist.Nome
+                                    </label>
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="col-md-5">
+                        <label for="cadTopico" class="form-label">Tópico da pergunta</label>
+                        <div class="topico-linha">
+                            <select id="cadTopico" name="idTopico" class="form-select select-topico" required>
+                                <option value="">Selecione...</option>
+                                @foreach (var topico in Model.Topicos)
+                                {
+                                    <option value="@topico.Id">@topico.Nome</option>
+                                }
+                            </select>
+                            <button type="button" class="btn btn-outline-primary botao-novo-topico" title="Criar novo tópico" aria-label="Criar novo tópico">+</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary">Cadastrar</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+@* ===== Janela: editar pergunta ===== *@
+<div class="modal fade" id="modalEditar" tabindex="-1" aria-labelledby="tituloEditar" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <form class="modal-content" asp-action="Alterar" method="post">
+            <input type="hidden" name="id" />
+            <input type="hidden" name="idChecklistAtual" value="@(Model.IdChecklistSelecionado == "" ? "todas" : Model.IdChecklistSelecionado)" />
+            <div class="modal-header">
+                <h2 class="modal-title" id="tituloEditar">Editar pergunta</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <label for="editTexto" class="form-label">Pergunta</label>
+                <textarea id="editTexto" name="novoTexto" class="form-control" rows="3" maxlength="500" required></textarea>
+
+                <label for="editMotivo" class="form-label mt-3">Motivo da alteração do texto (opcional)</label>
+                <input id="editMotivo" name="motivo" class="form-control" maxlength="200" />
+
+                <div class="row g-4 mt-1">
+                    <div class="col-md-7">
+                        <p class="form-label mb-1">Checklists da pergunta</p>
+                        <p class="texto-ajuda">Em checklist ativo, incluir ou retirar vale @Model.TextoVigencia. Em rascunho ou agendado, vale na hora.</p>
+                        <div class="lista-checklists">
+                            @foreach (var checklist in Model.Checklists)
+                            {
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="idsChecklists" value="@checklist.Id" id="edit_@checklist.Id" />
+                                    <label class="form-check-label" for="edit_@checklist.Id">
+                                        <i class="bolinha-status @SituacaoChecklist.Classe(checklist.Situacao)"></i> @checklist.Nome
+                                    </label>
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="col-md-5">
+                        <label for="editTopico" class="form-label">Tópico da pergunta</label>
+                        <div class="topico-linha">
+                            <select id="editTopico" name="idTopico" class="form-select select-topico" required>
+                                <option value="">Selecione...</option>
+                                @foreach (var topico in Model.Topicos)
+                                {
+                                    <option value="@topico.Id">@topico.Nome</option>
+                                }
+                            </select>
+                            <button type="button" class="btn btn-outline-primary botao-novo-topico" title="Criar novo tópico" aria-label="Criar novo tópico">+</button>
+                        </div>
+                    </div>
+                </div>
+
+                <p class="modal-aviso mt-3 mb-0">
+                    Mudar o <strong>texto</strong> cria uma nova versão da pergunta. As respostas já registradas
+                    continuam com o texto original.
+                </p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary">Alterar</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+@* ===== Janela: adicionar tópico ===== *@
+<div class="modal fade" id="modalTopico" tabindex="-1" aria-labelledby="tituloTopico" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title" id="tituloTopico">Adicionar tópico</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <label for="novoTopicoNome" class="form-label">Tópico:</label>
+                <input id="novoTopicoNome" type="text" class="form-control" maxlength="60" autocomplete="off" />
+                <p id="topicoMensagem" class="texto-erro" hidden aria-live="polite"></p>
+
+                <p class="form-label mt-3 mb-1">Existentes:</p>
+                <ul id="topicosExistentes" class="lista-topicos">
+                    @foreach (var topico in Model.Topicos)
+                    {
+                        <li data-id="@topico.Id">
+                            <span>@topico.Nome</span>
+                            <span class="selo selo-neutro" title="Perguntas ativas neste tópico">@(Model.ContagemPorTopico.TryGetValue(topico.Id ?? "", out var total) ? total : 0)</span>
+                        </li>
+                    }
+                </ul>
+                <p id="topicosVazio" class="texto-ajuda mb-0" hidden="@(Model.Topicos.Any())">Nenhum tópico cadastrado ainda.</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Voltar</button>
+                <button type="button" class="btn btn-primary" id="botaoCadastrarTopico">Cadastrar tópico</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@* ===== Janela: excluir pergunta ===== *@
+<div class="modal fade" id="modalRemover" tabindex="-1" aria-labelledby="tituloRemover" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" asp-action="Remover" method="post">
+            <input type="hidden" name="id" />
+            <div class="modal-header">
+                <h2 class="modal-title" id="tituloRemover">Deseja mesmo EXCLUIR a pergunta?</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <p id="removerTexto" class="caixa-pergunta"></p>
+
+                <div class="mt-3">
+                    <p class="form-label mb-2">Ela também está vinculada a:</p>
+                    <div class="chips" id="removerChecklists"></div>
+                </div>
+
+                <p id="removerDesativar" class="modal-aviso mt-3 mb-0" hidden>
+                    Esta pergunta já foi usada. Ela será <strong>desativada</strong>: sai dos checklists
+                    @Model.TextoVigencia e continua no histórico das inspeções.
+                </p>
+                <p id="removerExcluir" class="modal-aviso mt-3 mb-0" hidden>
+                    Esta pergunta nunca valeu em um checklist. Ela será <strong>excluída definitivamente</strong>.
+                </p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Voltar</button>
+                <button type="submit" class="btn btn-danger" id="botaoConfirmarRemover">Excluir</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/perguntas.js" asp-append-version="true" data-url-topico="@Url.Action("CriarTopico", "Perguntas")"></script>
+}
