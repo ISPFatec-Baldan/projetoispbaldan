@@ -1,0 +1,223 @@
+﻿/* Inspeções - usa as variáveis de cor do isp.css */
+
+.filtros-inspecoes {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 20px;
+    margin-bottom: 20px;
+}
+
+    .filtros-inspecoes .form-select {
+        min-width: 150px;
+    }
+
+    .filtros-inspecoes .form-check {
+        margin: 0;
+    }
+
+.aviso-checklist {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 16px;
+    font-size: .88rem;
+    color: var(--cor-texto-suave);
+}
+
+.progresso {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 130px;
+    font-size: .82rem;
+    font-weight: 600;
+}
+
+.progresso-trilho {
+    flex: 1;
+    height: 8px;
+    border-radius: 999px;
+    background: #E5E7EB;
+    overflow: hidden;
+}
+
+.progresso-barra {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--cor-primaria);
+}
+
+    .progresso-barra.completa {
+        background: var(--cor-sucesso);
+    }
+
+/* ----- Tela da inspeção ----- */
+.resumo-inspecao {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 16px;
+    margin-bottom: 20px;
+}
+
+.resumo-cartao {
+    padding: 14px 18px;
+    background: var(--cor-superficie);
+    border: 1px solid var(--cor-borda);
+    border-radius: var(--raio);
+    box-shadow: var(--sombra);
+}
+
+    .resumo-cartao p {
+        margin: 0;
+    }
+
+.resumo-rotulo {
+    font-size: .78rem;
+    font-weight: 600;
+    color: var(--cor-texto-suave);
+}
+
+.resumo-valor {
+    font-size: 1.6rem;
+    font-weight: 700;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+}
+
+    .resumo-valor.perigo {
+        color: var(--cor-perigo);
+    }
+
+    .resumo-valor.sucesso {
+        color: var(--cor-sucesso);
+    }
+
+.acoes-inspecao {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 20px;
+}
+
+    .acoes-inspecao form {
+        margin: 0;
+    }
+
+.grupo-resposta {
+    margin-bottom: 20px;
+}
+
+    .grupo-resposta > summary {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 12px;
+        cursor: pointer;
+        list-style: none;
+    }
+
+        .grupo-resposta > summary::-webkit-details-marker {
+            display: none;
+        }
+
+        .grupo-resposta > summary::before {
+            content: "▸";
+            display: inline-block;
+            width: 16px;
+            color: var(--cor-texto-suave);
+            transition: transform .15s;
+        }
+
+    .grupo-resposta[open] > summary::before {
+        transform: rotate(90deg);
+    }
+
+.lista-respostas {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.resposta-linha {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 18px;
+    background: var(--cor-superficie);
+    border: 1px solid var(--cor-borda);
+    border-radius: var(--raio);
+    box-shadow: var(--sombra);
+}
+
+    .resposta-linha[data-estado="nc"] {
+        border-left: 4px solid var(--cor-perigo);
+    }
+
+    .resposta-linha:target {
+        outline: 2px solid var(--cor-primaria);
+    }
+
+.resposta-corpo {
+    min-width: 0;
+    flex: 1;
+}
+
+.resposta-pergunta {
+    margin: 0 0 8px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.resposta-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: .8rem;
+    color: var(--cor-texto-suave);
+}
+
+.resposta-obs {
+    margin: 8px 0 0;
+    font-size: .88rem;
+}
+
+.resposta-foto {
+    display: block;
+    margin-top: 10px;
+}
+
+    .resposta-foto img {
+        display: block;
+        max-width: 220px;
+        max-height: 160px;
+        border: 1px solid var(--cor-borda);
+        border-radius: var(--raio-pequeno);
+        object-fit: cover;
+    }
+
+.sem-foto {
+    margin-top: 10px;
+}
+
+.resposta-acoes {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    flex: none;
+}
+
+.opcoes-resposta {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px;
+}
