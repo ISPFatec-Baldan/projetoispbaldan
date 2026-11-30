@@ -1,0 +1,54 @@
+﻿@{
+    ViewData["Title"] = "Nova inspeção";
+    Layout = "_LayoutISP";
+    string? checklistAtivo = ViewBag.ChecklistAtivo;
+}
+
+<nav class="trilha" aria-label="Trilha de navegação">
+    <a asp-action="Index">Inspeções</a><span>/</span>Nova inspeção
+</nav>
+
+<div class="pagina-topo">
+    <div>
+        <h1 class="pagina-titulo">Nova inspeção (teste)</h1>
+        <p class="pagina-sub">No dia a dia, a inspeção é iniciada no celular pelo funcionário. Esta tela serve para testar o sistema.</p>
+    </div>
+</div>
+
+<div class="painel" style="max-width: 560px;">
+    <form method="post" asp-action="Create">
+        <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+
+        <p class="mb-3">
+            Checklist:
+            @if (checklistAtivo != null)
+            {
+                <span class="selo selo-sucesso">@checklistAtivo</span>
+            }
+            else
+            {
+                <span class="selo selo-alerta">nenhum ativo</span>
+                <a asp-controller="ModeloChecklist" asp-action="Index">Ative um checklist</a>
+            }
+        </p>
+
+        <div class="mb-3">
+            <label for="idSetor" class="form-label">Setor</label>
+            <select id="idSetor" name="idSetor" asp-items="(SelectList)ViewBag.Setores" class="form-select" required>
+                <option value="">Selecione...</option>
+            </select>
+        </div>
+
+        <div class="mb-3">
+            <label for="idInspetor" class="form-label">Inspetor</label>
+            <select id="idInspetor" name="idInspetor" asp-items="(SelectList)ViewBag.Inspetores" class="form-select" required>
+                <option value="">Selecione...</option>
+            </select>
+        </div>
+
+        <p class="text-muted small">Cada setor faz uma inspeção por semana.</p>
+
+        <button type="submit" class="btn btn-primary" disabled="@(checklistAtivo == null)">Iniciar inspeção</button>
+        <a asp-action="Index" class="btn btn-outline-secondary">Cancelar</a>
+    </form>
+</div>
