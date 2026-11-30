@@ -18,6 +18,11 @@ namespace ProjetoISP.Baldan.Models.Inspecoes
         [FirestoreProperty]
         public string? UrlFotoEvidencia { get; set; }
 
+        // Caminho da foto no Firebase Storage (preenchido quando o celular enviar a foto tirada na hora).
+        // Em uma não conformidade, UrlFotoEvidencia ou FotoCaminho é obrigatório.
+        [FirestoreProperty]
+        public string? FotoCaminho { get; set; }
+
         // A resposta fica presa ao texto e à versão da pergunta NO MOMENTO em que foi dada.
         // Editar a pergunta depois não altera o que já foi respondido.
         [FirestoreProperty]

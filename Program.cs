@@ -53,6 +53,8 @@ namespace TestAppMVC
             builder.Services.AddScoped<RecorrenciaService>();
             builder.Services.AddScoped<PainelService>();
             builder.Services.AddSingleton<VigenciaService>();
+            builder.Services.AddScoped<ChecklistService>();
+            builder.Services.AddScoped<RespostaService>();
 
             var app = builder.Build();
 

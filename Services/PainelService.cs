@@ -12,11 +12,13 @@ namespace ProjetoISP.Baldan.Services
     {
         private readonly FirestoreDb _db;
         private readonly RecorrenciaService _recorrencia;
+        private readonly ChecklistService _checklists;
 
-        public PainelService(FirestoreDb db, RecorrenciaService recorrencia)
+        public PainelService(FirestoreDb db, RecorrenciaService recorrencia, ChecklistService checklists)
         {
             _db = db;
             _recorrencia = recorrencia;
+            _checklists = checklists;
         }
 
         /// <summary>
@@ -43,19 +45,9 @@ namespace ProjetoISP.Baldan.Services
                 .Select(s => new SetorOpcao(s.Key, s.Value))
                 .ToList();
 
-            // Só entram na grade os setores com ao menos um checklist ATIVO vinculado
-            var modelosSnap = await _db.Collection(Colecoes.ModelosChecklist).GetSnapshotAsync();
-            var modelosAtivos = modelosSnap.Documents
-                .Where(d => d.ConvertTo<ModeloChecklist>().Status == "Ativo")
-                .Select(d => d.Id)
-                .ToHashSet();
-
-            var vinculosSnap = await _db.Collection(Colecoes.ModelosSetores).GetSnapshotAsync();
-            var setoresEsperados = vinculosSnap.Documents
-                .Select(d => d.ConvertTo<ModeloChecklistSetor>())
-                .Where(v => modelosAtivos.Contains(v.IdModeloChecklist) && setores.ContainsKey(v.IdSetor))
-                .Select(v => v.IdSetor)
-                .ToHashSet();
+            // Todos os setores respondem o checklist ativo na semana. Sem checklist ativo, não há setores esperados.
+            var checklistAtivo = await _checklists.ObterAtivoAsync(DateTime.UtcNow);
+            var setoresEsperados = checklistAtivo == null ? new HashSet<string>() : setores.Keys.ToHashSet();
 
             // ---------- inspeções (desde o início do mês anterior) ----------
             var inspecoesSnap = await _db.Collection(Colecoes.Inspecoes)
