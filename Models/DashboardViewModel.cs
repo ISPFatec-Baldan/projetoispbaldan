@@ -40,28 +40,10 @@
 
         public List<AlertaItem> Alertas { get; set; } = new();
 
-        /// <summary>True enquanto "planos pendentes" e o gráfico usam dados de exemplo.</summary>
+        /// <summary>True enquanto "planos pendentes" e o gráfico usam dados de exemplo (hoje: nunca).</summary>
         public bool PlanosEGraficoSaoExemplo { get; set; }
 
-        /// <summary>
-        /// Base com DADOS DE EXEMPLO só para o que ainda não lê do Firestore
-        /// (planos pendentes de análise e gráfico de status). O PainelService sobrescreve o restante.
-        /// </summary>
-        public static DashboardViewModel Exemplo() => new()
-        {
-            PlanosPendentesAnalise = 15,
-            TendenciaPlanos = new Tendencia(-2, "", false, "semana anterior"),
-
-            PeriodoComparativo = "Ações ISP 537 ~ 538",
-            StatusAcoes = new List<StatusAcaoItem>
-            {
-                new("Concluído", 52, "#15803D"),
-                new("Em andamento", 18, "#0B2A5B"),
-                new("Aberto", 30, "#B45309"),
-                new("Cancelado", 5, "#6B7280")
-            },
-
-            PlanosEGraficoSaoExemplo = true
-        };
+        /// <summary>Base vazia: o PainelService preenche tudo com dados do Firestore.</summary>
+        public static DashboardViewModel Exemplo() => new();
     }
 }

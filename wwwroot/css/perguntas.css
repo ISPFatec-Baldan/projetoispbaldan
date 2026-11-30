@@ -100,3 +100,75 @@
     font-weight: 600;
     line-height: 1.4;
 }
+
+/* ----- Agrupar por tópico ----- */
+.grupo-topico {
+    margin-bottom: 20px;
+}
+
+    .grupo-topico > summary {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 12px;
+        padding: 4px 0;
+        cursor: pointer;
+        list-style: none;
+    }
+
+        .grupo-topico > summary::-webkit-details-marker {
+            display: none;
+        }
+
+        .grupo-topico > summary::before {
+            content: "▸";
+            display: inline-block;
+            width: 16px;
+            color: var(--cor-texto-suave);
+            transition: transform .15s;
+        }
+
+    .grupo-topico[open] > summary::before {
+        transform: rotate(90deg);
+    }
+
+.grupo-nome {
+    font-size: 1.05rem;
+    font-weight: 700;
+}
+
+/* ----- Janela "Adicionar tópico" ----- */
+.lista-topicos {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-height: 220px;
+    overflow-y: auto;
+    border: 1px solid var(--cor-borda);
+    border-radius: var(--raio-pequeno);
+    background: #FAFAFA;
+}
+
+    .lista-topicos:empty {
+        display: none;
+    }
+
+    .lista-topicos li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 8px 14px;
+        border-bottom: 1px solid var(--cor-borda);
+        font-size: .9rem;
+    }
+
+        .lista-topicos li:last-child {
+            border-bottom: 0;
+        }
+
+.texto-ok {
+    margin: 6px 0 0;
+    font-size: .82rem;
+    color: var(--cor-sucesso-texto);
+}

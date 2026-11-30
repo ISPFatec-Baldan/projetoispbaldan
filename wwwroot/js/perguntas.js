@@ -1,5 +1,8 @@
-﻿// Tela "Perguntas": busca instantânea, janelas (cadastrar / editar / excluir) e criação de tópico com o botão "+".
+﻿// Tela "Perguntas": busca instantânea, janelas (cadastrar / editar / excluir) e janela "Adicionar tópico".
 (function () {
+    const scriptAtual = document.currentScript;
+    const urlTopico = scriptAtual ? scriptAtual.dataset.urlTopico : null;
+
     // ----- Filtros: qualquer mudança nos selects recarrega a lista -----
     const formFiltros = document.getElementById('formFiltros');
     if (formFiltros) {
@@ -8,15 +11,15 @@
         });
     }
 
-    // ----- Busca instantânea (filtra a lista que já está na página) -----
+    // ----- Busca instantânea (filtra a lista que já está na página; também esconde grupos vazios) -----
     const busca = document.getElementById('busca');
-    const linhas = document.querySelectorAll('#listaPerguntas .pergunta');
+    const linhas = document.querySelectorAll('.lista-perguntas .pergunta');
+    const grupos = document.querySelectorAll('.grupo-topico');
     const semResultados = document.getElementById('semResultados');
 
     if (busca) {
-        // Enter na caixa de busca não deve recarregar a página
         busca.addEventListener('keydown', function (ev) {
-            if (ev.key === 'Enter') ev.preventDefault();
+            if (ev.key === 'Enter') ev.preventDefault();   // Enter não recarrega a página
         });
 
         busca.addEventListener('input', function () {
@@ -29,6 +32,12 @@
                 if (combina) visiveis++;
             });
 
+            grupos.forEach(function (grupo) {
+                const temVisivel = grupo.querySelector('.pergunta:not([hidden])') !== null;
+                grupo.hidden = !temVisivel;
+                if (termo && temVisivel) grupo.open = true;
+            });
+
             if (semResultados) semResultados.hidden = visiveis !== 0 || linhas.length === 0;
         });
     }
@@ -38,6 +47,8 @@
     if (modalEditar) {
         modalEditar.addEventListener('show.bs.modal', function (ev) {
             const botao = ev.relatedTarget;
+            if (!botao) return;   // reaberta depois da janela de tópico: mantém o que já estava digitado
+
             modalEditar.querySelector('[name="id"]').value = botao.dataset.id;
             modalEditar.querySelector('[name="novoTexto"]').value = botao.dataset.texto;
             modalEditar.querySelector('[name="motivo"]').value = '';
@@ -55,6 +66,8 @@
     if (modalRemover) {
         modalRemover.addEventListener('show.bs.modal', function (ev) {
             const botao = ev.relatedTarget;
+            if (!botao) return;
+
             modalRemover.querySelector('[name="id"]').value = botao.dataset.id;
             modalRemover.querySelector('#removerTexto').textContent = botao.dataset.texto;
 
@@ -83,77 +96,113 @@
         });
     }
 
-    // ----- Botão "+": cria um tópico novo sem sair da janela -----
-    const scriptAtual = document.currentScript;
-    const urlTopico = scriptAtual ? scriptAtual.dataset.urlTopico : null;
+    // ----- Janela "Adicionar tópico" -----
+    const modalTopico = document.getElementById('modalTopico');
+    if (!modalTopico) return;
 
-    document.querySelectorAll('.botao-novo-topico').forEach(function (botaoMais) {
-        const coluna = botaoMais.closest('.col-md-5');
-        const linhaNovo = coluna.querySelector('.novo-topico');
-        const campo = linhaNovo.querySelector('input');
-        const botaoCriar = linhaNovo.querySelector('.botao-criar-topico');
-        const erro = coluna.querySelector('.texto-erro');
+    const campo = document.getElementById('novoTopicoNome');
+    const mensagem = document.getElementById('topicoMensagem');
+    const lista = document.getElementById('topicosExistentes');
+    const vazio = document.getElementById('topicosVazio');
+    const botaoCadastrar = document.getElementById('botaoCadastrarTopico');
 
-        function mostrarErro(texto) {
-            erro.textContent = texto || '';
-            erro.hidden = !texto;
+    let janelaPai = null;      // janela (cadastrar/editar) que estava aberta quando o "+" foi clicado
+    let selectDestino = null;  // lista de tópicos dessa janela, para já selecionar o tópico criado
+
+    function dizer(texto, tipo) {
+        mensagem.textContent = texto || '';
+        mensagem.className = tipo === 'ok' ? 'texto-ok' : 'texto-erro';
+        mensagem.hidden = !texto;
+    }
+
+    // O "+" das janelas fecha a janela atual, abre a de tópico e, ao voltar, reabre a anterior
+    // (o que foi digitado na pergunta continua lá).
+    document.querySelectorAll('.botao-novo-topico').forEach(function (botao) {
+        botao.addEventListener('click', function () {
+            const pai = botao.closest('.modal');
+            janelaPai = pai;
+            selectDestino = pai.querySelector('select.select-topico');
+
+            pai.addEventListener('hidden.bs.modal', function () {
+                bootstrap.Modal.getOrCreateInstance(modalTopico).show();
+            }, { once: true });
+            bootstrap.Modal.getOrCreateInstance(pai).hide();
+        });
+    });
+
+    modalTopico.addEventListener('shown.bs.modal', function () { campo.focus(); });
+
+    modalTopico.addEventListener('hidden.bs.modal', function () {
+        campo.value = '';
+        dizer('');
+        if (janelaPai) {
+            const pai = janelaPai;
+            janelaPai = null;
+            selectDestino = null;
+            bootstrap.Modal.getOrCreateInstance(pai).show();
         }
+    });
 
-        botaoMais.addEventListener('click', function () {
-            linhaNovo.hidden = !linhaNovo.hidden;
-            mostrarErro('');
-            if (!linhaNovo.hidden) campo.focus();
-        });
+    campo.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') { ev.preventDefault(); botaoCadastrar.click(); }
+    });
 
-        // Enter no campo cria o tópico (e não envia o formulário da pergunta)
-        campo.addEventListener('keydown', function (ev) {
-            if (ev.key === 'Enter') { ev.preventDefault(); botaoCriar.click(); }
-        });
+    botaoCadastrar.addEventListener('click', async function () {
+        const nome = campo.value.trim();
+        if (!nome) { dizer('Digite o nome do tópico.', 'erro'); return; }
 
-        botaoCriar.addEventListener('click', async function () {
-            const nome = campo.value.trim();
-            if (!nome) { mostrarErro('Digite o nome do tópico.'); return; }
+        const token = document.querySelector('input[name="__RequestVerificationToken"]');
+        const dados = new FormData();
+        dados.append('nome', nome);
 
-            const token = document.querySelector('input[name="__RequestVerificationToken"]');
-            const dados = new FormData();
-            dados.append('nome', nome);
+        botaoCadastrar.disabled = true;
+        try {
+            const resposta = await fetch(urlTopico, {
+                method: 'POST',
+                headers: { 'RequestVerificationToken': token ? token.value : '' },
+                body: dados,
+                credentials: 'same-origin'
+            });
 
-            botaoCriar.disabled = true;
-            try {
-                const resposta = await fetch(urlTopico, {
-                    method: 'POST',
-                    headers: { 'RequestVerificationToken': token ? token.value : '' },
-                    body: dados,
-                    credentials: 'same-origin'
-                });
-
-                if (!resposta.ok) {
-                    mostrarErro(resposta.status === 400 ? await resposta.text() : 'Não foi possível criar o tópico.');
-                    return;
-                }
-
-                const topico = await resposta.json();
-
-                // Inclui o tópico nas listas de todas as janelas (se ainda não estiver)
-                document.querySelectorAll('select.select-topico').forEach(function (select) {
-                    const existe = Array.prototype.some.call(select.options, function (o) { return o.value === topico.id; });
-                    if (!existe) {
-                        const opcao = document.createElement('option');
-                        opcao.value = topico.id;
-                        opcao.textContent = topico.nome;
-                        select.append(opcao);
-                    }
-                });
-
-                coluna.querySelector('select.select-topico').value = topico.id;
-                campo.value = '';
-                linhaNovo.hidden = true;
-                mostrarErro('');
-            } catch (e) {
-                mostrarErro('Não foi possível criar o tópico.');
-            } finally {
-                botaoCriar.disabled = false;
+            if (!resposta.ok) {
+                dizer(resposta.status === 400 ? await resposta.text() : 'Não foi possível cadastrar o tópico.', 'erro');
+                return;
             }
-        });
+
+            const topico = await resposta.json();
+
+            // Inclui o tópico em todas as listas de tópicos da página (se ainda não estiver)
+            document.querySelectorAll('select.select-topico').forEach(function (select) {
+                const existe = Array.prototype.some.call(select.options, function (o) { return o.value === topico.id; });
+                if (!existe) {
+                    const opcao = document.createElement('option');
+                    opcao.value = topico.id;
+                    opcao.textContent = topico.nome;
+                    select.append(opcao);
+                }
+            });
+            if (selectDestino) selectDestino.value = topico.id;
+
+            // ... e na lista "Existentes" desta janela
+            if (!topico.existente) {
+                const item = document.createElement('li');
+                item.dataset.id = topico.id;
+                const texto = document.createElement('span');
+                texto.textContent = topico.nome;
+                const total = document.createElement('span');
+                total.className = 'selo selo-neutro';
+                total.textContent = '0';
+                item.append(texto, total);
+                lista.append(item);
+                if (vazio) vazio.hidden = true;
+            }
+
+            campo.value = '';
+            dizer(topico.existente ? 'Esse tópico já existe.' : 'Tópico cadastrado.', topico.existente ? 'erro' : 'ok');
+        } catch (e) {
+            dizer('Não foi possível cadastrar o tópico.', 'erro');
+        } finally {
+            botaoCadastrar.disabled = false;
+        }
     });
 })();

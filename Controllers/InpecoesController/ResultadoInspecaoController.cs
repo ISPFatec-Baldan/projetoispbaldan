@@ -73,7 +73,15 @@ namespace ProjetoISP.Baldan.Controllers
             resultado.VersaoPergunta = item.Versao;
             resultado.DataRegistro = Timestamp.GetCurrentTimestamp();
 
-            await Colecao.AddAsync(resultado);
+            var documento = await Colecao.AddAsync(resultado);
+
+            // Não conformidade: segue direto para a elaboração do plano de ação
+            if (resultado.RespostaColetada == RespostasPadrao.NaoConforme)
+            {
+                TempData["Sucesso"] = "Não conformidade registrada. Elabore o plano de ação.";
+                return RedirectToAction("Create", "PlanoAcao5W2H", new { idResultadoInspecao = documento.Id });
+            }
+
             return RedirectToAction(nameof(Index), new { idInspecao = resultado.IdInspecao });
         }
 

@@ -1,0 +1,223 @@
+﻿@model ProjetoISP.Baldan.Models.PlanosAcao.PlanoDetalheViewModel
+@using ProjetoISP.Baldan.Models.PlanosAcao
+
+@{
+    ViewData["Title"] = "Plano de ação";
+    Layout = "_LayoutISP";
+
+    var plano = Model.Plano;
+    var situacao = StatusPlano.Situacao(plano.Status);
+    var urlFoto = Model.Contexto?.UrlFoto;
+    bool fotoValida = Uri.TryCreate(urlFoto, UriKind.Absolute, out var uri)
+                      && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+    string seloStatus = plano.Status switch
+    {
+        StatusPlano.Concluido => "selo-sucesso",
+        StatusPlano.EmAjuste => "selo-perigo",
+        StatusPlano.EmExecucao => "selo-neutro",
+        _ => "selo-alerta"
+    };
+}
+
+<link rel="stylesheet" href="~/css/planos.css" asp-append-version="true" />
+
+<nav class="trilha" aria-label="Trilha de navegação">
+    <a asp-action="Index" asp-route-situacao="@situacao">Planos de ação</a><span>/</span>@plano.DescricaoDesvio
+</nav>
+
+<partial name="_Mensagens" />
+
+<div class="pagina-topo">
+    <div>
+        <h1 class="pagina-titulo">
+            @plano.DescricaoDesvio
+            <span class="selo @seloStatus">@plano.Status</span>
+            @if (Model.Atrasado)
+            {
+                <span class="selo selo-perigo"><span aria-hidden="true">!</span> Prazo vencido</span>
+            }
+        </h1>
+        <p class="pagina-sub">Setor: @Model.Setor &middot; Criado em @plano.DataCriacao.ToDateTime().ToLocalTime().ToString("dd/MM/yyyy")</p>
+    </div>
+</div>
+
+<div class="detalhe-plano">
+
+    @* ===== Coluna do plano (5W2H) ===== *@
+    <div>
+        <p class="rotulo-campo">Qual foi a causa da não conformidade?</p>
+        <div class="campo-leitura">@plano.CausaNaoConformidade</div>
+
+        <p class="rotulo-campo">O que será feito?</p>
+        <div class="campo-leitura">@plano.AcaoCorretiva</div>
+
+        <p class="rotulo-campo">Como será realizada a ação?</p>
+        <div class="campo-leitura">@plano.ComoSeraRealizada</div>
+
+        <p class="rotulo-campo">Onde será realizada?</p>
+        <div class="campo-leitura">@plano.OndeSeraRealizada</div>
+
+        <p class="rotulo-campo">Qual o prazo?</p>
+        <div class="campo-leitura">@plano.Prazo.ToDateTime().ToString("dd/MM/yyyy")</div>
+
+        <p class="rotulo-campo">Quem será o responsável?</p>
+        <div class="campo-leitura">@Model.Responsavel</div>
+
+        <p class="rotulo-campo">Qual o custo estimado?</p>
+        <div class="campo-leitura">
+            @if (plano.CustoEstimado is { } custo)
+            {
+                <text>R$ @custo.ToString("N2")</text>
+                if (!string.IsNullOrWhiteSpace(plano.CustoDetalhe))
+                {
+
+                    <text>, @plano.CustoDetalhe</text>
+                }
+            }
+            else
+            {
+
+                <text>Não informado</text>
+            }
+        </div>
+
+        @if (Model.Historico.Any())
+        {
+            <p class="rotulo-campo">Histórico de alterações de prazo</p>
+            <ul class="historico-prazos">
+                @foreach (var h in Model.Historico)
+                {
+                    <li>
+                        @h.DataAlteracao.ToDateTime().ToLocalTime().ToString("dd/MM/yyyy"):
+                        de @h.PrazoAnterior.ToDateTime().ToString("dd/MM/yyyy") para @h.NovoPrazo.ToDateTime().ToString("dd/MM/yyyy")
+                        &mdash; @h.MotivoAlteracao
+                    </li>
+                }
+            </ul>
+        }
+    </div>
+
+    @* ===== Coluna lateral: imagem, origem e ações ===== *@
+    <div>
+        <h2 class="painel-titulo mb-2">Imagem anexada:</h2>
+        <div class="foto-anexa">
+            @if (fotoValida)
+            {
+                <img src="@urlFoto" alt="Imagem anexada à não conformidade" referrerpolicy="no-referrer" />
+            }
+            else
+            {
+                <div class="foto-vazia">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="4" width="18" height="16" rx="2" />
+                        <circle cx="9" cy="10" r="1.6" />
+                        <path d="m21 16-5-5-8 8" />
+                    </svg>
+                    Sem imagem anexada
+                </div>
+            }
+        </div>
+
+        @if (Model.Contexto is { } origem)
+        {
+            <div class="caixa-origem">
+                <p><strong>Não conformidade:</strong> @origem.Pergunta</p>
+                <p><strong>Inspeção:</strong> @origem.Setor, @origem.DataInspecao</p>
+                @if (!string.IsNullOrWhiteSpace(origem.Observacoes))
+                {
+                    <p><strong>Observações:</strong> @origem.Observacoes</p>
+                }
+            </div>
+        }
+
+        @if (plano.Status == StatusPlano.EmAjuste && !string.IsNullOrWhiteSpace(plano.ObservacaoAnalise))
+        {
+            <div class="caixa-ajuste"><strong>Ajuste solicitado:</strong> @plano.ObservacaoAnalise</div>
+        }
+        else if (plano.Status == StatusPlano.Concluido && plano.DataConclusao is { } fim)
+        {
+            <div class="caixa-origem">Concluído em @fim.ToDateTime().ToLocalTime().ToString("dd/MM/yyyy").</div>
+        }
+
+        <div class="acoes-plano">
+            @if (plano.Status == StatusPlano.Pendente)
+            {
+                <button type="button" class="btn btn-danger" data-bs-toggle="modal" data-bs-target="#modalAjuste">Solicitar ajuste</button>
+                <form asp-action="Aprovar" asp-route-id="@plano.Id" method="post">
+                    <button type="submit" class="btn btn-success">Aprovar</button>
+                </form>
+            }
+            else if (plano.Status == StatusPlano.EmExecucao)
+            {
+                <button type="button" class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#modalPrazo">Alterar prazo</button>
+                <form asp-action="Concluir" asp-route-id="@plano.Id" method="post"
+                      onsubmit="return confirm('Marcar este plano como concluído?');">
+                    <button type="submit" class="btn btn-success">Concluir</button>
+                </form>
+            }
+            else if (plano.Status == StatusPlano.EmAjuste)
+            {
+                <a asp-action="Edit" asp-route-id="@plano.Id" class="btn btn-primary">Corrigir e reenviar</a>
+            }
+        </div>
+
+        @if (plano.Status == StatusPlano.Pendente || plano.Status == StatusPlano.EmAjuste)
+        {
+            <div class="acoes-plano mt-3">
+                @if (plano.Status == StatusPlano.Pendente)
+                {
+                    <a asp-action="Edit" asp-route-id="@plano.Id" class="btn btn-sm btn-outline-secondary">Editar</a>
+                }
+                <form asp-action="Excluir" asp-route-id="@plano.Id" method="post"
+                      onsubmit="return confirm('Excluir este plano de ação?');">
+                    <button type="submit" class="btn btn-sm btn-outline-danger">Excluir plano</button>
+                </form>
+            </div>
+        }
+    </div>
+</div>
+
+@* ===== Janela: solicitar ajuste ===== *@
+<div class="modal fade" id="modalAjuste" tabindex="-1" aria-labelledby="tituloAjuste" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" asp-action="SolicitarAjuste" asp-route-id="@plano.Id" method="post">
+            <div class="modal-header">
+                <h2 class="modal-title" id="tituloAjuste">Solicitar ajuste</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <label for="observacao" class="form-label">O que precisa ser ajustado?</label>
+                <textarea id="observacao" name="observacao" class="form-control" rows="4" maxlength="500" required></textarea>
+                <p class="modal-aviso mt-3 mb-0">O plano vai para <strong>Em ajuste</strong> e o responsável poderá corrigi-lo e reenviá-lo.</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Voltar</button>
+                <button type="submit" class="btn btn-danger">Solicitar ajuste</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+@* ===== Janela: alterar prazo ===== *@
+<div class="modal fade" id="modalPrazo" tabindex="-1" aria-labelledby="tituloPrazo" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" asp-action="AlterarPrazo" asp-route-id="@plano.Id" method="post">
+            <div class="modal-header">
+                <h2 class="modal-title" id="tituloPrazo">Alterar prazo</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <label for="novoPrazo" class="form-label">Novo prazo</label>
+                <input type="date" id="novoPrazo" name="novoPrazo" class="form-control" required />
+
+                <label for="motivoPrazo" class="form-label mt-3">Motivo da alteração</label>
+                <input id="motivoPrazo" name="motivo" class="form-control" maxlength="200" required />
+                <p class="modal-aviso mt-3 mb-0">A mudança fica registrada no histórico de prazos do plano.</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Voltar</button>
+                <button type="submit" class="btn btn-primary">Alterar prazo</button>
+            </div>
+        </form>
+    </div>
+</div>
