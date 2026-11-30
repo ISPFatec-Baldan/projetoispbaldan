@@ -30,8 +30,8 @@ namespace ProjetoISP.Baldan.Controllers
         private CollectionReference Colecao => _db.Collection(Colecoes.ItensChecklist);
         private CollectionReference Vinculos => _db.Collection(Colecoes.ChecklistPerguntas);
 
-        // GET: Perguntas?ordem=recentes&situacao=ativas&idChecklist=abc&idTopico=xyz
-        public async Task<IActionResult> Index(string? ordem, string? situacao, string? idChecklist, string? idTopico)
+        // GET: Perguntas?ordem=recentes&situacao=ativas&idChecklist=abc&idTopico=xyz&agrupar=topico
+        public async Task<IActionResult> Index(string? ordem, string? situacao, string? idChecklist, string? idTopico, string? agrupar)
         {
             ordem = ordem != null && Ordens.Contains(ordem) ? ordem : "recentes";
             situacao = situacao != null && Situacoes.Contains(situacao) ? situacao : "ativas";
@@ -108,6 +108,11 @@ namespace ProjetoISP.Baldan.Controllers
                 Situacao = situacao,
                 IdChecklist = idChecklist,
                 IdTopico = idTopico,
+                Agrupar = agrupar == "topico" ? "topico" : null,
+                ContagemPorTopico = itens
+                    .Where(i => i.Ativo && !string.IsNullOrEmpty(i.IdTopico))
+                    .GroupBy(i => i.IdTopico!)
+                    .ToDictionary(g => g.Key, g => g.Count()),
                 TotalAtivas = itens.Count(i => i.Ativo),
                 TotalDesativadas = itens.Count(i => !i.Ativo),
                 UltimosChecklists = _recorrencia.UltimosChecklists,

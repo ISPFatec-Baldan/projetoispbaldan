@@ -2,6 +2,7 @@
 using ProjetoISP.Baldan.Models;
 using ProjetoISP.Baldan.Models.Checklist;
 using ProjetoISP.Baldan.Models.Inspecoes;
+using ProjetoISP.Baldan.Models.PlanosAcao;
 using ProjetoISP.Baldan.Models.Setores;
 
 namespace ProjetoISP.Baldan.Services
@@ -21,7 +22,7 @@ namespace ProjetoISP.Baldan.Services
         /// <summary>
         /// Preenche com dados reais: checklists por setor, lista de setores do filtro, taxa de conformidade,
         /// inspeções do mês, não conformidades reincidentes e os avisos.
-        /// (Planos pendentes de análise e o gráfico de status continuam de exemplo.)
+        /// (Planos de ação e o gráfico de status também vêm do Firestore.)
         /// </summary>
         public async Task PreencherAsync(DashboardViewModel vm)
         {
@@ -127,6 +128,23 @@ namespace ProjetoISP.Baldan.Services
             var uso = await _recorrencia.AnalisarPerguntasAsync(idsAtivos);
             int perguntasNaoAplicaveis = uso.Values.Count(u => u.AvisoNaoAplicavel);
 
+            // ---------- planos de ação ----------
+            var planosSnap = await _db.Collection(Colecoes.PlanosAcao).GetSnapshotAsync();
+            var statusDosPlanos = planosSnap.Documents.Select(d => d.ConvertTo<PlanoAcao5W2H>().Status).ToList();
+            int ContarPlanos(string status) => statusDosPlanos.Count(x => x == status);
+
+            vm.PlanosPendentesAnalise = ContarPlanos(StatusPlano.Pendente);
+            vm.TendenciaPlanos = null;
+            vm.PeriodoComparativo = "Situação atual dos planos";
+            vm.StatusAcoes = new List<StatusAcaoItem>
+            {
+                new(StatusPlano.Concluido, ContarPlanos(StatusPlano.Concluido), "#15803D"),
+                new(StatusPlano.EmExecucao, ContarPlanos(StatusPlano.EmExecucao), "#0B2A5B"),
+                new(StatusPlano.Pendente, ContarPlanos(StatusPlano.Pendente), "#B45309"),
+                new(StatusPlano.EmAjuste, ContarPlanos(StatusPlano.EmAjuste), "#B91C1C")
+            };
+            vm.PlanosEGraficoSaoExemplo = false;
+
             // ---------- avisos (Atenção necessária) ----------
             var alertas = new List<AlertaItem>();
 
@@ -155,6 +173,13 @@ namespace ProjetoISP.Baldan.Services
                 alertas.Add(new AlertaItem(
                     $"{perguntasNaoAplicaveis} {Plural(perguntasNaoAplicaveis, "pergunta", "perguntas")} não aplicável(is) nos últimos {_recorrencia.UltimosChecklists} checklists",
                     "Considere revisar ou desativar.", "alerta", "ModeloChecklist"));
+            }
+
+            if (vm.PlanosPendentesAnalise > 0)
+            {
+                alertas.Add(new AlertaItem(
+                    $"{vm.PlanosPendentesAnalise} {Plural(vm.PlanosPendentesAnalise, "plano de ação aguardando análise", "planos de ação aguardando análise")}",
+                    "Aprove ou solicite ajuste.", "alerta", "PlanoAcao5W2H"));
             }
 
             vm.Alertas = alertas;

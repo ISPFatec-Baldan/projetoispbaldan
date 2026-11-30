@@ -3,6 +3,7 @@
 @{
     ViewData["Title"] = "Perguntas";
     Layout = "_LayoutISP";
+    ViewData["Ultimos"] = Model.UltimosChecklists;
 }
 
 @* Estilos só desta tela (carregam depois do isp.css) *@
@@ -22,9 +23,14 @@
         </p>
     </div>
 
-    <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalCadastrar">
-        + Cadastrar nova pergunta
-    </button>
+    <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalTopico">
+            Adicionar tópico
+        </button>
+        <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalCadastrar">
+            + Cadastrar nova pergunta
+        </button>
+    </div>
 </div>
 
 <p class="modal-aviso mb-3">
@@ -71,6 +77,14 @@
         </div>
 
         <div class="filtro-ordem">
+            <label for="agrupar">Agrupar:</label>
+            <select id="agrupar" name="agrupar" class="form-select">
+                <option value="" selected="@(Model.Agrupar == null)">Sem agrupar</option>
+                <option value="topico" selected="@(Model.Agrupar == "topico")">Por tópico</option>
+            </select>
+        </div>
+
+        <div class="filtro-ordem">
             <label for="idTopico">Tópico:</label>
             <select id="idTopico" name="idTopico" class="form-select">
                 <option value="">Todos</option>
@@ -93,92 +107,33 @@
 }
 else
 {
-    <ul class="lista-perguntas" id="listaPerguntas">
-        @foreach (var linha in Model.Perguntas)
+    @if (Model.Agrupar == "topico")
+    {
+        foreach (var grupo in Model.Perguntas.GroupBy(l => l.NomeTopico).OrderBy(g => g.Key))
         {
-            var item = linha.Item;
-            var idsMarcados = string.Join(",", linha.Vinculos.Where(v => v.Situacao != "saindo").Select(v => v.IdChecklist));
-            var nomesVinculados = string.Join("|", linha.Vinculos.Select(v => v.NomeChecklist));
-
-            <li class="pergunta @(item.Ativo ? "" : "pergunta-inativa")" data-texto="@item.DescricaoPergunta.ToLowerInvariant()">
-                <div class="pergunta-conteudo">
-                    <p class="pergunta-texto">@item.DescricaoPergunta</p>
-
-                    <div class="pergunta-meta">
-                        <span class="selo selo-neutro">@linha.NomeTopico</span>
-                        <span>v@item.Versao</span>
-                        <span>&middot; criada em @item.DataCriacao.ToDateTime().ToLocalTime().ToString("dd/MM/yyyy")</span>
-                        @if (!item.Ativo)
-                        {
-                            <span class="selo selo-neutro">Desativada</span>
-                        }
-                        @if (linha.AvisoNaoAplicavel)
-                        {
-                            <span class="selo selo-alerta" title="Considere revisar ou desativar esta pergunta.">
-                                <span aria-hidden="true">⚠</span>
-                                Não aplicável nos últimos @Model.UltimosChecklists checklists
-                            </span>
-                        }
-                    </div>
-
-                    <div class="chips pergunta-checklists">
-                        @if (!linha.Vinculos.Any())
-                        {
-                            <span class="chips-rotulo">Sem checklist</span>
-                        }
-                        else
-                        {
-                            @foreach (var vinculo in linha.Vinculos)
-                            {
-                                @if (vinculo.Situacao == "entrando")
-                                {
-                                    <span class="chip chip-entra" title="Começa a valer em @vinculo.Desde?.ToString("dd/MM/yyyy")">@vinculo.NomeChecklist &middot; entra @vinculo.Desde?.ToString("dd/MM")</span>
-                                }
-                                else if (vinculo.Situacao == "saindo")
-                                {
-                                    <span class="chip chip-sai" title="Sai do checklist em @vinculo.Ate?.ToString("dd/MM/yyyy")">@vinculo.NomeChecklist &middot; sai @vinculo.Ate?.ToString("dd/MM")</span>
-                                }
-                                else
-                                {
-                                    <span class="chip">@vinculo.NomeChecklist</span>
-                                }
-                            }
-                        }
-                    </div>
-                </div>
-
-                <div class="pergunta-acoes">
-                    @if (item.Ativo)
+            <details class="grupo-topico" open>
+                <summary>
+                    <span class="grupo-nome">@grupo.Key</span>
+                    <span class="selo selo-neutro">@grupo.Count()</span>
+                </summary>
+                <ul class="lista-perguntas">
+                    @foreach (var linha in grupo)
                     {
-                        <button type="button" class="btn-icone" title="Editar pergunta" aria-label="Editar pergunta"
-                                data-bs-toggle="modal" data-bs-target="#modalEditar"
-                                data-id="@item.Id" data-texto="@item.DescricaoPergunta"
-                                data-topico="@item.IdTopico" data-checklists="@idsMarcados">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M4 20l1-5L16 4l4 4L9 19z" />
-                                <path d="M14 6l4 4" />
-                            </svg>
-                        </button>
-                        <button type="button" class="btn-icone btn-icone-perigo" title="Excluir pergunta" aria-label="Excluir pergunta"
-                                data-bs-toggle="modal" data-bs-target="#modalRemover"
-                                data-id="@item.Id" data-texto="@item.DescricaoPergunta"
-                                data-modo="@(linha.EmUso ? "desativar" : "excluir")" data-nomes="@nomesVinculados">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
-                                <path d="M6 6l12 12M18 6 6 18" />
-                            </svg>
-                        </button>
+                        <partial name="_LinhaPergunta" model="linha" />
                     }
-                    else
-                    {
-                        <form asp-action="Reativar" method="post">
-                            <input type="hidden" name="id" value="@item.Id" />
-                            <button type="submit" class="btn btn-sm btn-outline-primary">Reativar</button>
-                        </form>
-                    }
-                </div>
-            </li>
+                </ul>
+            </details>
         }
-    </ul>
+    }
+    else
+    {
+        <ul class="lista-perguntas">
+            @foreach (var linha in Model.Perguntas)
+            {
+                <partial name="_LinhaPergunta" model="linha" />
+            }
+        </ul>
+    }
 
     <p id="semResultados" class="vazio" hidden>Nenhuma pergunta encontrada para essa busca.</p>
 }
@@ -226,11 +181,6 @@ else
                             </select>
                             <button type="button" class="btn btn-outline-primary botao-novo-topico" title="Criar novo tópico" aria-label="Criar novo tópico">+</button>
                         </div>
-                        <div class="novo-topico" hidden>
-                            <input type="text" class="form-control" maxlength="60" placeholder="Nome do novo tópico" aria-label="Nome do novo tópico" />
-                            <button type="button" class="btn btn-primary botao-criar-topico">Criar</button>
-                        </div>
-                        <p class="texto-erro" hidden></p>
                     </div>
                 </div>
             </div>
@@ -285,11 +235,6 @@ else
                             </select>
                             <button type="button" class="btn btn-outline-primary botao-novo-topico" title="Criar novo tópico" aria-label="Criar novo tópico">+</button>
                         </div>
-                        <div class="novo-topico" hidden>
-                            <input type="text" class="form-control" maxlength="60" placeholder="Nome do novo tópico" aria-label="Nome do novo tópico" />
-                            <button type="button" class="btn btn-primary botao-criar-topico">Criar</button>
-                        </div>
-                        <p class="texto-erro" hidden></p>
                     </div>
                 </div>
 
@@ -303,6 +248,39 @@ else
                 <button type="submit" class="btn btn-primary">Alterar</button>
             </div>
         </form>
+    </div>
+</div>
+
+@* ===== Janela: adicionar tópico ===== *@
+<div class="modal fade" id="modalTopico" tabindex="-1" aria-labelledby="tituloTopico" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title" id="tituloTopico">Adicionar tópico</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <label for="novoTopicoNome" class="form-label">Tópico:</label>
+                <input id="novoTopicoNome" type="text" class="form-control" maxlength="60" autocomplete="off" />
+                <p id="topicoMensagem" class="texto-erro" hidden aria-live="polite"></p>
+
+                <p class="form-label mt-3 mb-1">Existentes:</p>
+                <ul id="topicosExistentes" class="lista-topicos">
+                    @foreach (var topico in Model.Topicos)
+                    {
+                        <li data-id="@topico.Id">
+                            <span>@topico.Nome</span>
+                            <span class="selo selo-neutro" title="Perguntas ativas neste tópico">@(Model.ContagemPorTopico.TryGetValue(topico.Id ?? "", out var total) ? total : 0)</span>
+                        </li>
+                    }
+                </ul>
+                <p id="topicosVazio" class="texto-ajuda mb-0" hidden="@(Model.Topicos.Any())">Nenhum tópico cadastrado ainda.</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Voltar</button>
+                <button type="button" class="btn btn-primary" id="botaoCadastrarTopico">Cadastrar tópico</button>
+            </div>
+        </div>
     </div>
 </div>
 

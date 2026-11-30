@@ -21,6 +21,12 @@
         public string? IdChecklist { get; set; }
         public string? IdTopico { get; set; }
 
+        /// <summary>"topico" = a lista é mostrada agrupada por tópico.</summary>
+        public string? Agrupar { get; set; }
+
+        /// <summary>Quantas perguntas ativas cada tópico tem (id do tópico -> quantidade).</summary>
+        public Dictionary<string, int> ContagemPorTopico { get; set; } = new();
+
         public int TotalAtivas { get; set; }
         public int TotalDesativadas { get; set; }
         public int UltimosChecklists { get; set; }

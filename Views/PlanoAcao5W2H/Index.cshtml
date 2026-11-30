@@ -1,0 +1,91 @@
+﻿@model ProjetoISP.Baldan.Models.PlanosAcao.PlanosIndexViewModel
+
+@{
+    ViewData["Title"] = "Planos de ação";
+    Layout = "_LayoutISP";
+
+    var abas = new[]
+    {
+        (Chave: "pendentes", Titulo: "Pendentes"),
+        (Chave: "execucao", Titulo: "Em execução"),
+        (Chave: "ajuste", Titulo: "Em ajuste"),
+        (Chave: "concluidos", Titulo: "Concluídos")
+    };
+    var tituloAba = abas.First(a => a.Chave == Model.Situacao).Titulo;
+}
+
+<link rel="stylesheet" href="~/css/planos.css" asp-append-version="true" />
+
+<partial name="_Mensagens" />
+
+<div class="pagina-topo">
+    <div>
+        <h1 class="pagina-titulo">Gestão dos planos de ação</h1>
+        <p class="pagina-sub">Planos criados a partir das não conformidades das inspeções.</p>
+    </div>
+    <a asp-action="Create" class="btn btn-primary">+ Novo plano</a>
+</div>
+
+@if (Model.NaoConformidadesSemPlano > 0)
+{
+    <div class="aviso-sem-plano">
+        <span>
+            @Model.NaoConformidadesSemPlano @(Model.NaoConformidadesSemPlano == 1 ? "não conformidade ainda sem plano de ação" : "não conformidades ainda sem plano de ação")
+        </span>
+        <a asp-action="Create" class="btn btn-sm btn-outline-secondary">Criar plano</a>
+    </div>
+}
+
+<div class="planos-barra">
+    <form method="get" asp-action="Index" class="campo-busca">
+        <input type="hidden" name="situacao" value="@Model.Situacao" />
+        <label for="busca" class="visually-hidden">Buscar por setor, responsável ou data</label>
+        <input id="busca" name="busca" type="search" class="form-control" value="@Model.Busca"
+               placeholder="Buscar por setor, responsável ou data" autocomplete="off" />
+    </form>
+
+    <nav class="abas-plano" aria-label="Situação dos planos">
+        @foreach (var aba in abas)
+        {
+            <a asp-action="Index" asp-route-situacao="@aba.Chave" asp-route-busca="@Model.Busca"
+               class="aba-plano @(Model.Situacao == aba.Chave ? "ativa" : "")"
+               aria-current="@(Model.Situacao == aba.Chave ? "page" : null)">
+                @aba.Titulo <span class="aba-contagem">@Model.Contagens[aba.Chave]</span>
+            </a>
+        }
+    </nav>
+</div>
+
+<h2 class="painel-titulo mb-3">@tituloAba:</h2>
+
+@if (!Model.Cartoes.Any())
+{
+    <div class="painel vazio">
+        @(string.IsNullOrEmpty(Model.Busca)
+            ? "Nenhum plano nesta situação."
+            : "Nenhum plano encontrado para essa busca.")
+</div>
+}
+else
+{
+    <div class="cartoes-plano">
+        @foreach (var cartao in Model.Cartoes)
+        {
+            <a asp-action="Details" asp-route-id="@cartao.Plano.Id" class="cartao-plano @(cartao.Atrasado ? "atrasado" : "")">
+                <p class="cartao-plano-nome">@cartao.Plano.DescricaoDesvio</p>
+                <dl>
+                    <dt>Resp.</dt>
+                    <dd>@cartao.Responsavel</dd>
+                    <dt>Data</dt>
+                    <dd>@cartao.Plano.Prazo.ToDateTime().ToString("dd/MM/yyyy")</dd>
+                    <dt>Setor</dt>
+                    <dd>@cartao.Setor</dd>
+                </dl>
+                @if (cartao.Atrasado)
+                {
+                    <span class="selo selo-perigo align-self-start"><span aria-hidden="true">!</span> Prazo vencido</span>
+                }
+            </a>
+        }
+    </div>
+}
