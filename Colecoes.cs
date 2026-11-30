@@ -7,7 +7,6 @@
     public static class Colecoes
     {
         public const string Usuarios = "usuarios";
-        public const string Categorias = "categorias";
         public const string ModelosChecklist = "modelosChecklist";
         public const string ItensChecklist = "itensChecklist";
         public const string Inspecoes = "inspecoes";
@@ -15,7 +14,6 @@
         public const string PlanosAcao = "planosAcao";
         public const string HistoricosPrazo = "historicosPrazo";
         public const string HistoricosPergunta = "historicosPergunta";
-        public const string ModelosSetores = "modelosSetores";
         public const string Topicos = "topicos";
         public const string ChecklistPerguntas = "checklistsPerguntas";
         public const string Setores = "setores";

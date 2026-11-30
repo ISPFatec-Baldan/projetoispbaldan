@@ -1,4 +1,5 @@
 ﻿@model ProjetoISP.Baldan.Models.Checklist.PerguntasViewModel
+@using ProjetoISP.Baldan.Models.Checklist
 
 @{
     ViewData["Title"] = "Perguntas";
@@ -8,6 +9,7 @@
 
 @* Estilos só desta tela (carregam depois do isp.css) *@
 <link rel="stylesheet" href="~/css/perguntas.css" asp-append-version="true" />
+<link rel="stylesheet" href="~/css/checklists.css" asp-append-version="true" />
 
 <partial name="_Mensagens" />
 
@@ -33,13 +35,52 @@
     </div>
 </div>
 
+@* ===== Checklists (Checklist > Tópico > Perguntas) ===== *@
+<div class="barra-checklists" aria-label="Checklists">
+    @foreach (var cartao in Model.ChecklistCartoes)
+    {
+        var escolhido = Model.IdChecklistSelecionado == cartao.Id;
+        <a asp-action="Index" asp-route-idChecklist="@cartao.Id" class="cartao-checklist @(escolhido ? "selecionado" : "")"
+           aria-current="@(escolhido ? "page" : null)">
+            <span class="situacao"><i class="bolinha-status @SituacaoChecklist.Classe(cartao.Situacao)"></i> @cartao.Situacao</span>
+            <p class="cartao-checklist-nome">@cartao.Nome <span class="selo selo-neutro">v@cartao.Versao</span></p>
+            <p class="cartao-checklist-meta">
+                @cartao.TotalPerguntas @(cartao.TotalPerguntas == 1 ? "pergunta" : "perguntas")
+                @if (cartao.Situacao == SituacaoChecklist.Agendado)
+                {
+                    <text>&middot; começa em @cartao.Desde?.ToString("dd/MM")</text>
+                }
+                else if (cartao.Situacao == SituacaoChecklist.Ativo && cartao.Ate != null)
+                {
+
+                    <text>&middot; sai em @cartao.Ate?.ToString("dd/MM")</text>
+                }
+            </p>
+        </a>
+    }
+
+    <a asp-action="Index" asp-route-idChecklist="todas" class="cartao-checklist @(Model.IdChecklistSelecionado == "" ? "selecionado" : "")"
+       aria-current="@(Model.IdChecklistSelecionado == "" ? "page" : null)">
+        <span class="situacao">Banco de perguntas</span>
+        <p class="cartao-checklist-nome">Todas as perguntas</p>
+        <p class="cartao-checklist-meta">@Model.TotalBanco no total</p>
+    </a>
+</div>
+
+@if (!Model.ChecklistCartoes.Any())
+{
+    <p class="texto-ajuda">Nenhum checklist cadastrado ainda. Crie um em <a asp-controller="ModeloChecklist" asp-action="Index">Checklists</a>.</p>
+}
+
 <p class="modal-aviso mb-3">
-    Os checklists são respondidos <strong>por semana</strong>. Incluir ou retirar uma pergunta de um checklist
-    passa a valer <strong>@Model.TextoVigencia</strong>.
+    Os checklists são respondidos <strong>por semana</strong>. Em um checklist <strong>ativo</strong>, incluir ou retirar uma
+    pergunta passa a valer <strong>@Model.TextoVigencia</strong>. Em checklist <strong>rascunho ou agendado</strong> (ainda sem uso),
+    a mudança vale na hora.
 </p>
 
 @* ===== Pesquisa e filtros ===== *@
 <form method="get" asp-action="Index" class="barra-filtros filtros-perguntas" id="formFiltros">
+    <input type="hidden" name="idChecklist" value="@(Model.IdChecklistSelecionado == "" ? "todas" : Model.IdChecklistSelecionado)" />
     <div class="campo-busca">
         <label for="busca" class="visually-hidden">Pesquisar pergunta</label>
         <input id="busca" type="search" class="form-control" placeholder="Pesquisar pergunta..." autocomplete="off" />
@@ -66,20 +107,9 @@
         </div>
 
         <div class="filtro-ordem">
-            <label for="idChecklist">Checklist:</label>
-            <select id="idChecklist" name="idChecklist" class="form-select">
-                <option value="">Todos</option>
-                @foreach (var checklist in Model.Checklists)
-                {
-                    <option value="@checklist.Id" selected="@(Model.IdChecklist == checklist.Id)">@checklist.Nome</option>
-                }
-            </select>
-        </div>
-
-        <div class="filtro-ordem">
             <label for="agrupar">Agrupar:</label>
             <select id="agrupar" name="agrupar" class="form-select">
-                <option value="" selected="@(Model.Agrupar == null)">Sem agrupar</option>
+                <option value="nao" selected="@(Model.Agrupar == null)">Sem agrupar</option>
                 <option value="topico" selected="@(Model.Agrupar == "topico")">Por tópico</option>
             </select>
         </div>
@@ -153,7 +183,7 @@ else
                 <div class="row g-4 mt-1">
                     <div class="col-md-7">
                         <p class="form-label mb-1">Checklists da pergunta</p>
-                        <p class="texto-ajuda">Isso também pode ser feito depois, editando a pergunta.</p>
+                        <p class="texto-ajuda">Isso também pode ser feito depois, editando a pergunta. Em checklist ativo, vale @Model.TextoVigencia.</p>
                         <div class="lista-checklists">
                             @if (!Model.Checklists.Any())
                             {
@@ -162,8 +192,11 @@ else
                             @foreach (var checklist in Model.Checklists)
                             {
                                 <div class="form-check">
-                                    <input class="form-check-input" type="checkbox" name="idsChecklists" value="@checklist.Id" id="cad_@checklist.Id" />
-                                    <label class="form-check-label" for="cad_@checklist.Id">@checklist.Nome</label>
+                                    <input class="form-check-input" type="checkbox" name="idsChecklists" value="@checklist.Id" id="cad_@checklist.Id"
+                                           checked="@(checklist.Id == Model.IdChecklistSelecionado)" />
+                                    <label class="form-check-label" for="cad_@checklist.Id">
+                                        <i class="bolinha-status @SituacaoChecklist.Classe(checklist.Situacao)"></i> @checklist.Nome
+                                    </label>
                                 </div>
                             }
                         </div>
@@ -197,6 +230,7 @@ else
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <form class="modal-content" asp-action="Alterar" method="post">
             <input type="hidden" name="id" />
+            <input type="hidden" name="idChecklistAtual" value="@(Model.IdChecklistSelecionado == "" ? "todas" : Model.IdChecklistSelecionado)" />
             <div class="modal-header">
                 <h2 class="modal-title" id="tituloEditar">Editar pergunta</h2>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
@@ -211,13 +245,15 @@ else
                 <div class="row g-4 mt-1">
                     <div class="col-md-7">
                         <p class="form-label mb-1">Checklists da pergunta</p>
-                        <p class="texto-ajuda">Incluir ou retirar vale @Model.TextoVigencia.</p>
+                        <p class="texto-ajuda">Em checklist ativo, incluir ou retirar vale @Model.TextoVigencia. Em rascunho ou agendado, vale na hora.</p>
                         <div class="lista-checklists">
                             @foreach (var checklist in Model.Checklists)
                             {
                                 <div class="form-check">
                                     <input class="form-check-input" type="checkbox" name="idsChecklists" value="@checklist.Id" id="edit_@checklist.Id" />
-                                    <label class="form-check-label" for="edit_@checklist.Id">@checklist.Nome</label>
+                                    <label class="form-check-label" for="edit_@checklist.Id">
+                                        <i class="bolinha-status @SituacaoChecklist.Classe(checklist.Situacao)"></i> @checklist.Nome
+                                    </label>
                                 </div>
                             }
                         </div>

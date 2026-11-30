@@ -2,7 +2,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using ProjetoISP.Baldan.Models.Acesso;
-using ProjetoISP.Baldan.Models.Checklist;
 using ProjetoISP.Baldan.Models.Inspecoes;
 using ProjetoISP.Baldan.Models.Setores;
 
@@ -135,16 +134,7 @@ namespace ProjetoISP.Baldan.Controllers
                 return RedirectToAction(nameof(Index));
             }
 
-            // Remove também os vínculos deste setor com modelos de checklist
-            var vinculos = await _db.Collection(Colecoes.ModelosSetores)
-                .WhereEqualTo(nameof(ModeloChecklistSetor.IdSetor), id)
-                .GetSnapshotAsync();
-
-            var batch = _db.StartBatch();
-            foreach (var doc in vinculos.Documents) batch.Delete(doc.Reference);
-            batch.Delete(Colecao.Document(id));
-            await batch.CommitAsync();
-
+            await Colecao.Document(id).DeleteAsync();
             return RedirectToAction(nameof(Index));
         }
 

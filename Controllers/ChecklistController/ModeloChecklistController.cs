@@ -1,85 +1,83 @@
 ﻿using Google.Cloud.Firestore;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.Rendering;
 using ProjetoISP.Baldan.Models.Checklist;
 using ProjetoISP.Baldan.Models.Inspecoes;
-using ProjetoISP.Baldan.Models.Setores;
+using ProjetoISP.Baldan.Services;
 
 namespace ProjetoISP.Baldan.Controllers
 {
+    /// <summary>
+    /// Checklists e suas versões. Vale para todos os setores. Só um checklist fica ativo por vez, e ativar ou
+    /// trocar o checklist passa a valer na próxima semana (segunda-feira).
+    /// </summary>
     public class ModeloChecklistController : Controller
     {
-        private static readonly string[] StatusDisponiveis = { "Ativo", "Inativo" };
-
         private readonly FirestoreDb _db;
+        private readonly ChecklistService _checklists;
+        private readonly VigenciaService _vigencia;
 
-        public ModeloChecklistController(FirestoreDb db)
+        public ModeloChecklistController(FirestoreDb db, ChecklistService checklists, VigenciaService vigencia)
         {
             _db = db;
+            _checklists = checklists;
+            _vigencia = vigencia;
         }
 
         private CollectionReference Colecao => _db.Collection(Colecoes.ModelosChecklist);
 
-        // GET: ModeloChecklist  (lista de checklists; daqui se chega na tela "Editar Checklist")
+        // GET: ModeloChecklist
         public async Task<IActionResult> Index()
         {
-            var snapshot = await Colecao.GetSnapshotAsync();
-            var modelos = snapshot.Documents
-                .Select(d => d.ConvertTo<ModeloChecklist>())
-                .OrderBy(m => m.Nome)
+            var agora = DateTime.UtcNow;
+            var lista = await _checklists.ListarAsync();
+
+            // Perguntas de cada checklist: vínculos ainda não encerrados, de perguntas ativas
+            var itensAtivos = (await _db.Collection(Colecoes.ItensChecklist).GetSnapshotAsync()).Documents
+                .Where(d => d.ConvertTo<ItemChecklist>().Ativo)
+                .Select(d => d.Id)
+                .ToHashSet();
+
+            var contagem = (await _db.Collection(Colecoes.ChecklistPerguntas).GetSnapshotAsync()).Documents
+                .Select(d => d.ConvertTo<ChecklistPergunta>())
+                .Where(v => v.VigenteAte == null || v.VigenteAte.Value.ToDateTime() > agora)
+                .Where(v => itensAtivos.Contains(v.IdItemChecklist))
+                .GroupBy(v => v.IdModeloChecklist)
+                .ToDictionary(g => g.Key, g => g.Select(v => v.IdItemChecklist).Distinct().Count());
+
+            var cartoes = lista
+                .Select(c => new ChecklistCartao(
+                    c.Id, c.Dados.Nome, c.Dados.Versao,
+                    SituacaoChecklist.De(c.Dados, agora),
+                    contagem.TryGetValue(c.Id, out var total) ? total : 0,
+                    c.Dados.AtivoDesde?.ToDateTime().ToLocalTime(),
+                    c.Dados.AtivoAte?.ToDateTime().ToLocalTime()))
+                .OrderBy(c => OrdemDaSituacao(c.Situacao))
+                .ThenBy(c => c.Nome)
+                .ThenByDescending(c => c.Versao)
                 .ToList();
 
-            var categorias = await _db.Collection(Colecoes.Categorias).GetSnapshotAsync();
-            ViewBag.NomesCategorias = categorias.Documents.ToDictionary(d => d.Id, d => d.ConvertTo<Categoria>().Nome);
-
-            // modelo -> nomes dos setores onde é aplicado
-            var setores = await _db.Collection(Colecoes.Setores).GetSnapshotAsync();
-            var nomesSetores = setores.Documents.ToDictionary(d => d.Id, d => d.ConvertTo<SetorArea>().Nome);
-
-            var vinculos = await _db.Collection(Colecoes.ModelosSetores).GetSnapshotAsync();
-            ViewBag.SetoresPorModelo = vinculos.Documents
-                .Select(d => d.ConvertTo<ModeloChecklistSetor>())
-                .Where(v => nomesSetores.ContainsKey(v.IdSetor))
-                .GroupBy(v => v.IdModeloChecklist)
-                .ToDictionary(g => g.Key, g => g.Select(v => nomesSetores[v.IdSetor]).OrderBy(n => n).ToList());
-
-            return View(modelos);
+            ViewBag.TextoVigencia = _vigencia.TextoVigencia();
+            return View(cartoes);
         }
 
         // GET: ModeloChecklist/Create
-        public async Task<IActionResult> Create()
-        {
-            await CarregarListasAsync(null, new HashSet<string>());
-            return View();
-        }
+        public IActionResult Create() => View();
 
-        // POST: ModeloChecklist/Create
+        // POST: ModeloChecklist/Create  (nasce como rascunho; depois é só ativar)
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Create(
-            [Bind("Nome,Versao,Status,IdCategoria")] ModeloChecklist modelo, string[]? idsSetores)
+        public async Task<IActionResult> Create([Bind("Nome,Versao")] ModeloChecklist modelo)
         {
-            var setoresValidos = await FiltrarSetoresExistentesAsync(idsSetores);
-            await ValidarAsync(modelo);
+            await ValidarAsync(modelo, idAtual: null);
+            if (!ModelState.IsValid) return View(modelo);
 
-            if (!ModelState.IsValid)
-            {
-                await CarregarListasAsync(modelo, setoresValidos);
-                return View(modelo);
-            }
-
+            modelo.Nome = modelo.Nome.Trim();
+            modelo.Versao = modelo.Versao.Trim();
             modelo.DataCriacao = Timestamp.GetCurrentTimestamp();
 
-            var batch = _db.StartBatch();
-            var documento = Colecao.Document();
-            batch.Create(documento, modelo);
-            foreach (var idSetor in setoresValidos)
-            {
-                batch.Create(_db.Collection(Colecoes.ModelosSetores).Document(),
-                    new ModeloChecklistSetor { IdModeloChecklist = documento.Id, IdSetor = idSetor });
-            }
-            await batch.CommitAsync();
+            await Colecao.AddAsync(modelo);
 
+            TempData["Sucesso"] = "Checklist criado como rascunho. Cadastre as perguntas e depois ative.";
             return RedirectToAction(nameof(Index));
         }
 
@@ -88,42 +86,185 @@ namespace ProjetoISP.Baldan.Controllers
         {
             var modelo = await ObterAsync(id);
             if (modelo == null) return NotFound();
-
-            await CarregarListasAsync(modelo, await IdsSetoresDoModeloAsync(id));
             return View(modelo);
         }
 
         // POST: ModeloChecklist/Edit/abc123
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Edit(
-            string id, [Bind("Id,Nome,Versao,Status,IdCategoria")] ModeloChecklist modelo, string[]? idsSetores)
+        public async Task<IActionResult> Edit(string id, [Bind("Id,Nome,Versao")] ModeloChecklist modelo)
         {
             if (id != modelo.Id) return NotFound();
 
             var existente = await ObterAsync(id);
             if (existente == null) return NotFound();
 
-            var setoresValidos = await FiltrarSetoresExistentesAsync(idsSetores);
-            await ValidarAsync(modelo);
+            await ValidarAsync(modelo, idAtual: id);
+            if (!ModelState.IsValid) return View(modelo);
 
-            if (!ModelState.IsValid)
-            {
-                await CarregarListasAsync(modelo, setoresValidos);
-                return View(modelo);
-            }
+            existente.Nome = modelo.Nome.Trim();
+            existente.Versao = modelo.Versao.Trim();
+            await Colecao.Document(id).SetAsync(existente);
 
-            // Altera só os campos editáveis, preservando DataCriacao
-            existente.Nome = modelo.Nome;
-            existente.Versao = modelo.Versao;
-            existente.Status = modelo.Status;
-            existente.IdCategoria = modelo.IdCategoria;
+            return RedirectToAction(nameof(Index));
+        }
+
+        // POST: ModeloChecklist/Ativar/abc123
+        // Só um checklist fica ativo por vez: ativar este agenda o fim do atual e cancela outro agendamento.
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> Ativar(string id)
+        {
+            var agora = DateTime.UtcNow;
+            var inicio = _vigencia.InicioDeVigenciaUtc();
+            var todos = await _checklists.ListarAsync();
+
+            var alvo = todos.FirstOrDefault(c => c.Id == id);
+            if (alvo.Dados == null) return NotFound();
+
+            var situacaoAlvo = SituacaoChecklist.De(alvo.Dados, agora);
 
             var batch = _db.StartBatch();
-            batch.Set(Colecao.Document(id), existente);
-            await SincronizarVinculosAsync(batch, id, setoresValidos);
+
+            if (situacaoAlvo == SituacaoChecklist.Ativo)
+            {
+                // Já está ativo: só cancela uma saída que estivesse agendada
+                alvo.Dados.AtivoAte = null;
+            }
+            else
+            {
+                alvo.Dados.AtivoDesde = Timestamp.FromDateTime(inicio);
+                alvo.Dados.AtivoAte = null;
+            }
+            batch.Set(Colecao.Document(alvo.Id), alvo.Dados);
+
+            foreach (var outro in todos.Where(c => c.Id != id))
+            {
+                var situacao = SituacaoChecklist.De(outro.Dados, agora);
+
+                if (situacao == SituacaoChecklist.Agendado)
+                {
+                    outro.Dados.AtivoDesde = null;      // volta a ser rascunho
+                    outro.Dados.AtivoAte = null;
+                    batch.Set(Colecao.Document(outro.Id), outro.Dados);
+                }
+                else if (situacao == SituacaoChecklist.Ativo && situacaoAlvo != SituacaoChecklist.Ativo)
+                {
+                    outro.Dados.AtivoAte = Timestamp.FromDateTime(inicio);   // sai quando o novo começa
+                    batch.Set(Colecao.Document(outro.Id), outro.Dados);
+                }
+            }
+
             await batch.CommitAsync();
 
+            TempData["Sucesso"] = situacaoAlvo == SituacaoChecklist.Ativo
+                ? "Este checklist continua ativo."
+                : $"Checklist ativado. Passa a valer {_vigencia.TextoVigencia()}.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        // POST: ModeloChecklist/CancelarAgendamento/abc123  (o checklist agendado volta a ser rascunho)
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> CancelarAgendamento(string id)
+        {
+            var agora = DateTime.UtcNow;
+            var todos = await _checklists.ListarAsync();
+
+            var alvo = todos.FirstOrDefault(c => c.Id == id);
+            if (alvo.Dados == null) return NotFound();
+
+            if (SituacaoChecklist.De(alvo.Dados, agora) != SituacaoChecklist.Agendado)
+            {
+                TempData["Erro"] = "Este checklist não está agendado.";
+                return RedirectToAction(nameof(Index));
+            }
+
+            var batch = _db.StartBatch();
+            alvo.Dados.AtivoDesde = null;
+            alvo.Dados.AtivoAte = null;
+            batch.Set(Colecao.Document(id), alvo.Dados);
+
+            // O checklist que ia sair continua ativo
+            foreach (var outro in todos.Where(c => c.Id != id))
+            {
+                if (SituacaoChecklist.De(outro.Dados, agora) == SituacaoChecklist.Ativo && outro.Dados.AtivoAte != null)
+                {
+                    outro.Dados.AtivoAte = null;
+                    batch.Set(Colecao.Document(outro.Id), outro.Dados);
+                }
+            }
+
+            await batch.CommitAsync();
+            TempData["Sucesso"] = "Agendamento cancelado. O checklist atual continua ativo.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        // POST: ModeloChecklist/Duplicar/abc123
+        // Cria uma NOVA VERSÃO (rascunho) com as mesmas perguntas, para ajustar e ativar depois.
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> Duplicar(string id, string? nome, string? versao)
+        {
+            var origem = await ObterAsync(id);
+            if (origem == null) return NotFound();
+
+            var novo = new ModeloChecklist
+            {
+                Nome = (nome ?? string.Empty).Trim(),
+                Versao = (versao ?? string.Empty).Trim(),
+                DataCriacao = Timestamp.GetCurrentTimestamp()
+            };
+
+            if (string.IsNullOrEmpty(novo.Nome) || string.IsNullOrEmpty(novo.Versao))
+            {
+                TempData["Erro"] = "Informe o nome e a versão do novo checklist.";
+                return RedirectToAction(nameof(Index));
+            }
+
+            await ValidarAsync(novo, idAtual: null);
+            if (!ModelState.IsValid)
+            {
+                TempData["Erro"] = "Já existe um checklist com esse nome e versão.";
+                return RedirectToAction(nameof(Index));
+            }
+
+            var agora = DateTime.UtcNow;
+
+            // Perguntas que continuam no checklist: vínculos ainda abertos, sem saída agendada, de perguntas ativas
+            var itensAtivos = (await _db.Collection(Colecoes.ItensChecklist).GetSnapshotAsync()).Documents
+                .Where(d => d.ConvertTo<ItemChecklist>().Ativo)
+                .Select(d => d.Id)
+                .ToHashSet();
+
+            var vinculos = (await _db.Collection(Colecoes.ChecklistPerguntas)
+                    .WhereEqualTo(nameof(ChecklistPergunta.IdModeloChecklist), id)
+                    .GetSnapshotAsync()).Documents
+                .Select(d => d.ConvertTo<ChecklistPergunta>())
+                .Where(v => v.VigenteAte == null && itensAtivos.Contains(v.IdItemChecklist))
+                .Select(v => v.IdItemChecklist)
+                .Distinct()
+                .ToList();
+
+            var documento = Colecao.Document();
+            var escritas = new List<Action<WriteBatch>>
+            {
+                b => b.Create(documento, novo)
+            };
+            foreach (var idItem in vinculos)
+            {
+                var item = idItem;
+                escritas.Add(b => b.Create(_db.Collection(Colecoes.ChecklistPerguntas).Document(), new ChecklistPergunta
+                {
+                    IdModeloChecklist = documento.Id,
+                    IdItemChecklist = item,
+                    VigenteDesde = Timestamp.FromDateTime(agora),
+                    VigenteAte = null
+                }));
+            }
+            await ExecutarEmLotesAsync(escritas);
+
+            TempData["Sucesso"] = $"Nova versão criada como rascunho, com {vinculos.Count} pergunta(s).";
             return RedirectToAction(nameof(Index));
         }
 
@@ -132,36 +273,49 @@ namespace ProjetoISP.Baldan.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Excluir(string id)
         {
-            var itens = await _db.Collection(Colecoes.ChecklistPerguntas)
-                .WhereEqualTo(nameof(ChecklistPergunta.IdModeloChecklist), id)
-                            .Limit(1)
-                .GetSnapshotAsync();
+            var modelo = await ObterAsync(id);
+            if (modelo == null) return NotFound();
+
+            var situacao = SituacaoChecklist.De(modelo, DateTime.UtcNow);
+            if (situacao == SituacaoChecklist.Ativo || situacao == SituacaoChecklist.Agendado)
+            {
+                TempData["Erro"] = "Não é possível excluir um checklist ativo ou agendado. Ative outro antes.";
+                return RedirectToAction(nameof(Index));
+            }
 
             var inspecoes = await _db.Collection(Colecoes.Inspecoes)
                 .WhereEqualTo(nameof(InspecaoISP.IdModeloChecklist), id)
                 .Limit(1)
                 .GetSnapshotAsync();
-
-            if (itens.Count > 0 || inspecoes.Count > 0)
+            if (inspecoes.Count > 0)
             {
-                TempData["Erro"] = "Não é possível excluir: o checklist tem perguntas ou inspeções vinculadas.";
+                TempData["Erro"] = "Não é possível excluir: já existem inspeções feitas com este checklist.";
                 return RedirectToAction(nameof(Index));
             }
 
-            // Sem perguntas nem inspeções: remove também os vínculos com setores
-            var vinculos = await _db.Collection(Colecoes.ModelosSetores)
-                .WhereEqualTo(nameof(ModeloChecklistSetor.IdModeloChecklist), id)
+            var vinculos = await _db.Collection(Colecoes.ChecklistPerguntas)
+                .WhereEqualTo(nameof(ChecklistPergunta.IdModeloChecklist), id)
                 .GetSnapshotAsync();
 
-            var batch = _db.StartBatch();
-            foreach (var doc in vinculos.Documents) batch.Delete(doc.Reference);
-            batch.Delete(Colecao.Document(id));
-            await batch.CommitAsync();
+            var escritas = vinculos.Documents
+                .Select(d => (Action<WriteBatch>)(b => b.Delete(d.Reference)))
+                .ToList();
+            escritas.Add(b => b.Delete(Colecao.Document(id)));
+            await ExecutarEmLotesAsync(escritas);
 
+            TempData["Sucesso"] = "Checklist excluído.";
             return RedirectToAction(nameof(Index));
         }
 
         // ---------- Auxiliares ----------
+
+        private static int OrdemDaSituacao(string situacao) => situacao switch
+        {
+            SituacaoChecklist.Ativo => 0,
+            SituacaoChecklist.Agendado => 1,
+            SituacaoChecklist.Rascunho => 2,
+            _ => 3
+        };
 
         private async Task<ModeloChecklist?> ObterAsync(string? id)
         {
@@ -171,75 +325,32 @@ namespace ProjetoISP.Baldan.Controllers
             return snapshot.Exists ? snapshot.ConvertTo<ModeloChecklist>() : null;
         }
 
-        private async Task<HashSet<string>> IdsSetoresDoModeloAsync(string idModelo)
+        // Nome + versão não podem repetir
+        private async Task ValidarAsync(ModeloChecklist modelo, string? idAtual)
         {
-            var vinculos = await _db.Collection(Colecoes.ModelosSetores)
-                .WhereEqualTo(nameof(ModeloChecklistSetor.IdModeloChecklist), idModelo)
-                .GetSnapshotAsync();
-            return vinculos.Documents.Select(d => d.ConvertTo<ModeloChecklistSetor>().IdSetor).ToHashSet();
+            modelo.Nome = (modelo.Nome ?? string.Empty).Trim();
+            modelo.Versao = (modelo.Versao ?? string.Empty).Trim();
+            if (modelo.Nome.Length == 0 || modelo.Versao.Length == 0) return;
+
+            var existentes = await _checklists.ListarAsync();
+            bool repetido = existentes.Any(c =>
+                c.Id != idAtual
+                && string.Equals(c.Dados.Nome, modelo.Nome, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(c.Dados.Versao, modelo.Versao, StringComparison.OrdinalIgnoreCase));
+
+            if (repetido)
+                ModelState.AddModelError(nameof(ModeloChecklist.Versao), "Já existe um checklist com esse nome e essa versão.");
         }
 
-        // Só aceita IDs de setores que existem de verdade
-        private async Task<HashSet<string>> FiltrarSetoresExistentesAsync(string[]? idsSetores)
+        // O Firestore aceita até 500 escritas por lote: divide em lotes menores
+        private async Task ExecutarEmLotesAsync(List<Action<WriteBatch>> escritas)
         {
-            if (idsSetores == null || idsSetores.Length == 0) return new HashSet<string>();
-
-            var snapshot = await _db.Collection(Colecoes.Setores).GetSnapshotAsync();
-            var existentes = snapshot.Documents.Select(d => d.Id).ToHashSet();
-            return idsSetores.Where(existentes.Contains).ToHashSet();
-        }
-
-        // Deixa os vínculos do modelo exatamente iguais à seleção: apaga os removidos e cria os novos
-        private async Task SincronizarVinculosAsync(WriteBatch batch, string idModelo, HashSet<string> selecionados)
-        {
-            var vinculos = await _db.Collection(Colecoes.ModelosSetores)
-                .WhereEqualTo(nameof(ModeloChecklistSetor.IdModeloChecklist), idModelo)
-                .GetSnapshotAsync();
-
-            var jaVinculados = new HashSet<string>();
-            foreach (var doc in vinculos.Documents)
+            foreach (var bloco in escritas.Chunk(400))
             {
-                var idSetor = doc.ConvertTo<ModeloChecklistSetor>().IdSetor;
-                if (!selecionados.Contains(idSetor) || !jaVinculados.Add(idSetor))
-                    batch.Delete(doc.Reference);
+                var batch = _db.StartBatch();
+                foreach (var escrita in bloco) escrita(batch);
+                await batch.CommitAsync();
             }
-
-            foreach (var idSetor in selecionados.Where(s => !jaVinculados.Contains(s)))
-            {
-                batch.Create(_db.Collection(Colecoes.ModelosSetores).Document(),
-                    new ModeloChecklistSetor { IdModeloChecklist = idModelo, IdSetor = idSetor });
-            }
-        }
-
-        private async Task CarregarListasAsync(ModeloChecklist? modelo, HashSet<string> setoresSelecionados)
-        {
-            var categoriasSnap = await _db.Collection(Colecoes.Categorias).GetSnapshotAsync();
-            var categorias = categoriasSnap.Documents
-                .Select(d => d.ConvertTo<Categoria>())
-                .OrderBy(c => c.Nome)
-                .ToList();
-            ViewBag.Categorias = new SelectList(categorias, nameof(Categoria.Id), nameof(Categoria.Nome), modelo?.IdCategoria);
-
-            var setoresSnap = await _db.Collection(Colecoes.Setores).GetSnapshotAsync();
-            ViewBag.SetoresDisponiveis = setoresSnap.Documents
-                .Select(d => d.ConvertTo<SetorArea>())
-                .OrderBy(s => s.Nome)
-                .ToList();
-            ViewBag.SetoresSelecionados = setoresSelecionados;
-
-            ViewBag.StatusLista = new SelectList(StatusDisponiveis, modelo?.Status);
-        }
-
-        private async Task ValidarAsync(ModeloChecklist modelo)
-        {
-            if (!StatusDisponiveis.Contains(modelo.Status))
-                ModelState.AddModelError(nameof(ModeloChecklist.Status), "Status inválido.");
-
-            if (string.IsNullOrEmpty(modelo.IdCategoria)) return;
-
-            var snapshot = await _db.Collection(Colecoes.Categorias).Document(modelo.IdCategoria).GetSnapshotAsync();
-            if (!snapshot.Exists)
-                ModelState.AddModelError(nameof(ModeloChecklist.IdCategoria), "Categoria inválida.");
         }
     }
 }

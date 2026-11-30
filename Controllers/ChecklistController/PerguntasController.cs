@@ -7,8 +7,9 @@ using ProjetoISP.Baldan.Services;
 namespace ProjetoISP.Baldan.Controllers
 {
     /// <summary>
-    /// Tela "Perguntas": banco de perguntas do ISP. Cada pergunta tem um tópico e pode estar em vários
-    /// checklists. Incluir ou retirar uma pergunta de um checklist passa a valer na próxima semana.
+    /// Tela "Perguntas": Checklist > Tópico > Perguntas. As perguntas ficam em um banco, têm um tópico e podem
+    /// estar em vários checklists. Em um checklist ATIVO, incluir ou retirar uma pergunta passa a valer na
+    /// próxima semana; em checklist rascunho ou agendado (ainda sem uso), vale na hora.
     /// </summary>
     public class PerguntasController : Controller
     {
@@ -19,19 +20,23 @@ namespace ProjetoISP.Baldan.Controllers
         private readonly FirestoreDb _db;
         private readonly RecorrenciaService _recorrencia;
         private readonly VigenciaService _vigencia;
+        private readonly ChecklistService _checklists;
 
-        public PerguntasController(FirestoreDb db, RecorrenciaService recorrencia, VigenciaService vigencia)
+        public PerguntasController(
+            FirestoreDb db, RecorrenciaService recorrencia, VigenciaService vigencia, ChecklistService checklists)
         {
             _db = db;
             _recorrencia = recorrencia;
             _vigencia = vigencia;
+            _checklists = checklists;
         }
 
         private CollectionReference Colecao => _db.Collection(Colecoes.ItensChecklist);
         private CollectionReference Vinculos => _db.Collection(Colecoes.ChecklistPerguntas);
 
-        // GET: Perguntas?ordem=recentes&situacao=ativas&idChecklist=abc&idTopico=xyz&agrupar=topico
-        public async Task<IActionResult> Index(string? ordem, string? situacao, string? idChecklist, string? idTopico, string? agrupar)
+        // GET: Perguntas?idChecklist=abc  (ou idChecklist=todas para o banco inteiro)
+        public async Task<IActionResult> Index(
+            string? idChecklist, string? ordem, string? situacao, string? idTopico, string? agrupar)
         {
             ordem = ordem != null && Ordens.Contains(ordem) ? ordem : "recentes";
             situacao = situacao != null && Situacoes.Contains(situacao) ? situacao : "ativas";
@@ -44,27 +49,48 @@ namespace ProjetoISP.Baldan.Controllers
             var topicos = await CarregarTopicosAsync();
             var nomesTopicos = topicos.ToDictionary(t => t.Id!, t => t.Nome);
 
-            // Nomes de todos os checklists (para mostrar os vínculos) e só os ativos (para escolher)
-            var modelosSnap = await _db.Collection(Colecoes.ModelosChecklist).GetSnapshotAsync();
-            var modelos = modelosSnap.Documents.Select(d => (Id: d.Id, Dados: d.ConvertTo<ModeloChecklist>())).ToList();
-            var nomesChecklists = modelos.ToDictionary(m => m.Id, m => m.Dados.Nome);
-            var checklistsAtivos = modelos
-                .Where(m => m.Dados.Status == "Ativo")
-                .OrderBy(m => m.Dados.Nome)
-                .Select(m => new ChecklistOpcao(m.Id, m.Dados.Nome))
-                .ToList();
+            // Checklists e a situação de cada um
+            var modelos = await _checklists.ListarAsync();
+            var situacoes = modelos.ToDictionary(m => m.Id, m => SituacaoChecklist.De(m.Dados, agora));
+            var rotulos = modelos.ToDictionary(m => m.Id, m => $"{m.Dados.Nome} v{m.Dados.Versao}");
 
-            // Vínculos ainda não encerrados (vigentes, saindo ou entrando), por pergunta
-            var vinculosPorItem = (await Vinculos.GetSnapshotAsync()).Documents
+            // Vínculos ainda não encerrados (vigentes, saindo ou entrando)
+            var vinculosAbertos = (await Vinculos.GetSnapshotAsync()).Documents
                 .Select(d => d.ConvertTo<ChecklistPergunta>())
                 .Where(v => v.VigenteAte == null || v.VigenteAte.Value.ToDateTime() > agora)
-                .Where(v => nomesChecklists.ContainsKey(v.IdModeloChecklist))
+                .Where(v => rotulos.ContainsKey(v.IdModeloChecklist))
+                .ToList();
+
+            var vinculosPorItem = vinculosAbertos
                 .GroupBy(v => v.IdItemChecklist)
                 .ToDictionary(
                     g => g.Key,
-                    g => g.Select(v => ParaVinculo(v, nomesChecklists[v.IdModeloChecklist], agora))
+                    g => g.Select(v => ParaVinculo(v, rotulos[v.IdModeloChecklist], agora))
                           .OrderBy(v => v.NomeChecklist)
                           .ToList());
+
+            var itensAtivos = itens.Where(i => i.Ativo).Select(i => i.Id!).ToHashSet();
+            var perguntasPorChecklist = vinculosAbertos
+                .Where(v => itensAtivos.Contains(v.IdItemChecklist))
+                .GroupBy(v => v.IdModeloChecklist)
+                .ToDictionary(g => g.Key, g => g.Select(v => v.IdItemChecklist).Distinct().Count());
+
+            var cartoes = modelos
+                .Select(m => new ChecklistCartao(
+                    m.Id, m.Dados.Nome, m.Dados.Versao, situacoes[m.Id],
+                    perguntasPorChecklist.TryGetValue(m.Id, out var total) ? total : 0,
+                    m.Dados.AtivoDesde?.ToDateTime().ToLocalTime(),
+                    m.Dados.AtivoAte?.ToDateTime().ToLocalTime()))
+                .OrderBy(c => OrdemDaSituacao(c.Situacao))
+                .ThenBy(c => c.Nome)
+                .ThenByDescending(c => c.Versao)
+                .ToList();
+
+            // Checklist em exibição: o escolhido; senão o ativo (ou o agendado, ou o primeiro). "todas" = banco.
+            string selecionado;
+            if (idChecklist == "todas") selecionado = string.Empty;
+            else if (!string.IsNullOrEmpty(idChecklist) && situacoes.ContainsKey(idChecklist)) selecionado = idChecklist;
+            else selecionado = cartoes.FirstOrDefault()?.Id ?? string.Empty;
 
             var uso = await _recorrencia.AnalisarPerguntasAsync(itens.Select(i => i.Id!));
 
@@ -72,15 +98,21 @@ namespace ProjetoISP.Baldan.Controllers
             {
                 var vinculos = vinculosPorItem.TryGetValue(i.Id!, out var lista) ? lista : new List<VinculoPergunta>();
                 var u = uso[i.Id!];
-                bool emUso = u.TotalRespostas > 0 || vinculos.Any(v => v.Situacao != "entrando");
+
+                // "Em uso": já respondida, ou já valendo em um checklist ativo/encerrado
+                bool emUso = u.TotalRespostas > 0 || vinculos.Any(v =>
+                    v.Situacao != "entrando"
+                    && situacoes.TryGetValue(v.IdChecklist, out var s)
+                    && (s == SituacaoChecklist.Ativo || s == SituacaoChecklist.Encerrado));
+
                 var topico = nomesTopicos.TryGetValue(i.IdTopico ?? "", out var nome) ? nome : "Sem tópico";
                 return new PerguntaItem(i, topico, vinculos, u.TotalRespostas, u.AvisoNaoAplicavel, emUso);
             }).ToList();
 
             IEnumerable<PerguntaItem> filtradas = linhas;
 
-            if (!string.IsNullOrEmpty(idChecklist))
-                filtradas = filtradas.Where(l => l.Vinculos.Any(v => v.IdChecklist == idChecklist));
+            if (selecionado != string.Empty)
+                filtradas = filtradas.Where(l => l.Vinculos.Any(v => v.IdChecklist == selecionado));
             if (!string.IsNullOrEmpty(idTopico))
                 filtradas = filtradas.Where(l => l.Item.IdTopico == idTopico);
 
@@ -99,16 +131,26 @@ namespace ProjetoISP.Baldan.Controllers
                 _ => filtradas.OrderByDescending(l => l.Item.DataCriacao.ToDateTime())
             };
 
+            // Com um checklist escolhido, a lista já vem agrupada por tópico (Checklist > Tópico > Perguntas)
+            var agrupado = agrupar == "nao" ? null : (agrupar == "topico" || selecionado != string.Empty ? "topico" : null);
+
             return View(new PerguntasViewModel
             {
                 Perguntas = filtradas.ToList(),
                 Topicos = topicos,
-                Checklists = checklistsAtivos,
+                Checklists = modelos
+                    .Where(m => SituacaoChecklist.Editavel(situacoes[m.Id]))
+                    .OrderBy(m => OrdemDaSituacao(situacoes[m.Id]))
+                    .ThenBy(m => m.Dados.Nome)
+                    .Select(m => new ChecklistOpcao(m.Id, rotulos[m.Id], situacoes[m.Id]))
+                    .ToList(),
+                ChecklistCartoes = cartoes,
+                IdChecklistSelecionado = selecionado,
+                TotalBanco = itens.Count(i => i.Ativo),
                 Ordem = ordem,
                 Situacao = situacao,
-                IdChecklist = idChecklist,
                 IdTopico = idTopico,
-                Agrupar = agrupar == "topico" ? "topico" : null,
+                Agrupar = agrupado,
                 ContagemPorTopico = itens
                     .Where(i => i.Ativo && !string.IsNullOrEmpty(i.IdTopico))
                     .GroupBy(i => i.IdTopico!)
@@ -132,8 +174,10 @@ namespace ProjetoISP.Baldan.Controllers
             if (string.IsNullOrEmpty(idTopico) || !await TopicoExisteAsync(idTopico))
                 return Voltar(erro: "Escolha o tópico da pergunta (ou crie um novo com o botão +).");
 
-            var checklists = await FiltrarChecklistsAtivosAsync(idsChecklists);
-            var vigencia = Timestamp.FromDateTime(_vigencia.InicioDeVigenciaUtc());
+            var agora = DateTime.UtcNow;
+            var situacoes = await SituacoesAsync(agora);
+            var checklists = FiltrarEditaveis(idsChecklists, situacoes);
+            var semana = _vigencia.InicioDeVigenciaUtc();
 
             var item = new ItemChecklist
             {
@@ -150,11 +194,13 @@ namespace ProjetoISP.Baldan.Controllers
             batch.Create(documento, item);
             foreach (var idChecklist in checklists)
             {
+                // Checklist ainda sem uso: vale já. Checklist ativo: vale na próxima semana.
+                var desde = SituacaoChecklist.AindaNaoEstaValendo(situacoes[idChecklist]) ? agora : semana;
                 batch.Create(Vinculos.Document(), new ChecklistPergunta
                 {
                     IdModeloChecklist = idChecklist,
                     IdItemChecklist = documento.Id,
-                    VigenteDesde = vigencia,
+                    VigenteDesde = Timestamp.FromDateTime(desde),
                     VigenteAte = null
                 });
             }
@@ -162,17 +208,16 @@ namespace ProjetoISP.Baldan.Controllers
 
             TempData["Sucesso"] = checklists.Count == 0
                 ? "Pergunta cadastrada no banco. Vincule-a a um checklist quando quiser."
-                : $"Pergunta cadastrada e vinculada a {checklists.Count} checklist(s). Passa a valer {_vigencia.TextoVigencia()}.";
-            return RedirectToAction(nameof(Index));
+                : $"Pergunta cadastrada em {checklists.Count} checklist(s). Em checklist ativo, passa a valer {_vigencia.TextoVigencia()}.";
+            return RedirectToAction(nameof(Index), new { idChecklist = checklists.Count == 1 ? checklists.First() : null });
         }
 
         // POST: Perguntas/Alterar
-        // Mudar o TEXTO sobe a versão da pergunta e grava o histórico (as respostas já dadas mantêm o texto
-        // original). Mudar os CHECKLISTS vale na próxima semana.
+        // Mudar o TEXTO sobe a versão da pergunta e grava o histórico (as respostas já dadas mantêm o texto original).
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Alterar(
-            string id, string? novoTexto, string? motivo, string? idTopico, string[]? idsChecklists)
+            string id, string? novoTexto, string? motivo, string? idTopico, string[]? idsChecklists, string? idChecklistAtual)
         {
             var item = await ObterAsync(id);
             if (item == null) return NotFound();
@@ -184,21 +229,20 @@ namespace ProjetoISP.Baldan.Controllers
             if (string.IsNullOrEmpty(idTopico) || !await TopicoExisteAsync(idTopico))
                 return Voltar(erro: "Escolha o tópico da pergunta.");
 
-            var checklists = await FiltrarChecklistsAtivosAsync(idsChecklists);
             var agora = DateTime.UtcNow;
-            var vigencia = _vigencia.InicioDeVigenciaUtc();
+            var situacoes = await SituacoesAsync(agora);
+            var desejados = FiltrarEditaveis(idsChecklists, situacoes);
 
-            // Vínculos com checklists INATIVOS não aparecem no formulário: continuam como estão.
-            var ativos = await IdsChecklistsAtivosAsync();
-            var vinculosAtuais = await Vinculos
+            // Vínculos com checklists ENCERRADOS não aparecem no formulário: continuam como estão.
+            var atuais = await Vinculos
                 .WhereEqualTo(nameof(ChecklistPergunta.IdItemChecklist), id)
                 .GetSnapshotAsync();
-            foreach (var doc in vinculosAtuais.Documents)
+            foreach (var doc in atuais.Documents)
             {
                 var atual = doc.ConvertTo<ChecklistPergunta>();
                 bool aberto = atual.VigenteAte == null || atual.VigenteAte.Value.ToDateTime() > agora;
-                if (aberto && !ativos.Contains(atual.IdModeloChecklist))
-                    checklists.Add(atual.IdModeloChecklist);
+                if (aberto && situacoes.TryGetValue(atual.IdModeloChecklist, out var s) && !SituacaoChecklist.Editavel(s))
+                    desejados.Add(atual.IdModeloChecklist);
             }
 
             var batch = _db.StartBatch();
@@ -223,16 +267,16 @@ namespace ProjetoISP.Baldan.Controllers
             item.IdTopico = idTopico;
             batch.Set(Colecao.Document(id), item);
 
-            await SincronizarVinculosAsync(batch, id, checklists, agora, vigencia);
+            SincronizarVinculos(batch, id, atuais.Documents, desejados, situacoes, agora, _vigencia.InicioDeVigenciaUtc());
             await batch.CommitAsync();
 
-            TempData["Sucesso"] = $"Pergunta atualizada. Mudanças nos checklists passam a valer {_vigencia.TextoVigencia()}.";
-            return RedirectToAction(nameof(Index));
+            TempData["Sucesso"] = $"Pergunta atualizada. Em checklist ativo, as mudanças de vínculo passam a valer {_vigencia.TextoVigencia()}.";
+            return RedirectToAction(nameof(Index), new { idChecklist = idChecklistAtual });
         }
 
         // POST: Perguntas/Remover
-        // Pergunta que já foi respondida (ou já está em algum checklist) é DESATIVADA: sai dos checklists na
-        // próxima semana e continua no histórico. Pergunta que nunca valeu em nenhum checklist é excluída de vez.
+        // Pergunta que já foi respondida (ou já está valendo em um checklist ativo) é DESATIVADA: sai dos checklists
+        // na próxima semana e continua no histórico. Pergunta que nunca valeu é excluída de vez.
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Remover(string id)
@@ -241,13 +285,17 @@ namespace ProjetoISP.Baldan.Controllers
             if (item == null) return NotFound();
 
             var agora = DateTime.UtcNow;
+            var situacoes = await SituacoesAsync(agora);
+
             var vinculos = (await Vinculos
                     .WhereEqualTo(nameof(ChecklistPergunta.IdItemChecklist), id)
                     .GetSnapshotAsync()).Documents;
 
-            bool jaComecou = vinculos
+            bool jaValeu = vinculos
                 .Select(d => d.ConvertTo<ChecklistPergunta>())
-                .Any(v => v.VigenteDesde.ToDateTime() <= agora);
+                .Any(v => v.VigenteDesde.ToDateTime() <= agora
+                          && situacoes.TryGetValue(v.IdModeloChecklist, out var s)
+                          && (s == SituacaoChecklist.Ativo || s == SituacaoChecklist.Encerrado));
 
             var respostas = await _db.Collection(Colecoes.ResultadosInspecao)
                 .WhereEqualTo(nameof(ResultadoInspecao.IdItemChecklist), id)
@@ -256,14 +304,14 @@ namespace ProjetoISP.Baldan.Controllers
 
             var batch = _db.StartBatch();
 
-            if (respostas.Count > 0 || jaComecou)
+            if (respostas.Count > 0 || jaValeu)
             {
                 item.Ativo = false;
                 batch.Set(Colecao.Document(id), item);
-                await SincronizarVinculosAsync(batch, id, new HashSet<string>(), agora, _vigencia.InicioDeVigenciaUtc());
+                SincronizarVinculos(batch, id, vinculos, new HashSet<string>(), situacoes, agora, _vigencia.InicioDeVigenciaUtc());
                 await batch.CommitAsync();
 
-                TempData["Sucesso"] = $"Pergunta desativada. Ela sai dos checklists {_vigencia.TextoVigencia()} e continua no histórico.";
+                TempData["Sucesso"] = $"Pergunta desativada. Ela sai dos checklists ativos {_vigencia.TextoVigencia()} e continua no histórico.";
             }
             else
             {
@@ -312,10 +360,10 @@ namespace ProjetoISP.Baldan.Controllers
             await batch.CommitAsync();
 
             TempData["Sucesso"] = "Pergunta reativada.";
-            return RedirectToAction(nameof(Index), new { situacao = "desativadas" });
+            return RedirectToAction(nameof(Index), new { situacao = "desativadas", idChecklist = "todas" });
         }
 
-        // POST: Perguntas/CriarTopico   (botão "+" da janela; devolve o tópico em JSON)
+        // POST: Perguntas/CriarTopico   (janela "Adicionar tópico"; devolve o tópico em JSON)
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> CriarTopico(string? nome)
@@ -343,6 +391,14 @@ namespace ProjetoISP.Baldan.Controllers
             return RedirectToAction(nameof(Index));
         }
 
+        private static int OrdemDaSituacao(string situacao) => situacao switch
+        {
+            SituacaoChecklist.Ativo => 0,
+            SituacaoChecklist.Agendado => 1,
+            SituacaoChecklist.Rascunho => 2,
+            _ => 3
+        };
+
         private async Task<ItemChecklist?> ObterAsync(string? id)
         {
             if (string.IsNullOrEmpty(id)) return null;
@@ -351,12 +407,12 @@ namespace ProjetoISP.Baldan.Controllers
             return snapshot.Exists ? snapshot.ConvertTo<ItemChecklist>() : null;
         }
 
-        private static VinculoPergunta ParaVinculo(ChecklistPergunta v, string nome, DateTime agora)
+        private static VinculoPergunta ParaVinculo(ChecklistPergunta v, string rotulo, DateTime agora)
         {
             var desde = v.VigenteDesde.ToDateTime();
             DateTime? ate = v.VigenteAte?.ToDateTime();
             var situacao = desde > agora ? "entrando" : ate != null ? "saindo" : "vigente";
-            return new VinculoPergunta(v.IdModeloChecklist, nome, situacao, desde.ToLocalTime(), ate?.ToLocalTime());
+            return new VinculoPergunta(v.IdModeloChecklist, rotulo, situacao, desde.ToLocalTime(), ate?.ToLocalTime());
         }
 
         private async Task<List<Topico>> CarregarTopicosAsync()
@@ -374,38 +430,34 @@ namespace ProjetoISP.Baldan.Controllers
             return snapshot.Exists;
         }
 
-        private async Task<HashSet<string>> IdsChecklistsAtivosAsync()
+        // id do checklist -> situação (Ativo, Agendado, Rascunho, Encerrado)
+        private async Task<Dictionary<string, string>> SituacoesAsync(DateTime agora)
         {
-            var snapshot = await _db.Collection(Colecoes.ModelosChecklist).GetSnapshotAsync();
-            return snapshot.Documents
-                .Where(d => d.ConvertTo<ModeloChecklist>().Status == "Ativo")
-                .Select(d => d.Id)
-                .ToHashSet();
+            var modelos = await _checklists.ListarAsync();
+            return modelos.ToDictionary(m => m.Id, m => SituacaoChecklist.De(m.Dados, agora));
         }
 
-        // Só aceita checklists que existem e estão ativos
-        private async Task<HashSet<string>> FiltrarChecklistsAtivosAsync(string[]? ids)
+        // Só aceita checklists que existem e que não estão encerrados
+        private static HashSet<string> FiltrarEditaveis(string[]? ids, Dictionary<string, string> situacoes)
         {
             if (ids == null || ids.Length == 0) return new HashSet<string>();
 
-            var ativos = await IdsChecklistsAtivosAsync();
-            return ids.Where(ativos.Contains).ToHashSet();
+            return ids
+                .Where(id => situacoes.TryGetValue(id, out var s) && SituacaoChecklist.Editavel(s))
+                .ToHashSet();
         }
 
-        // Deixa os vínculos da pergunta iguais à seleção, respeitando a vigência semanal:
-        //  - marcado e novo           -> cria o vínculo (vale a partir da vigência);
+        // Deixa os vínculos da pergunta iguais à seleção:
+        //  - marcado e novo           -> cria (checklist sem uso: vale já; checklist ativo: vale na próxima semana);
         //  - marcado e já existente   -> mantém (e cancela uma saída que estava agendada);
-        //  - desmarcado e já valendo  -> agenda a saída (vigente até a vigência);
-        //  - desmarcado e ainda nem começou -> apaga.
-        private async Task SincronizarVinculosAsync(
-            WriteBatch batch, string idItem, HashSet<string> desejados, DateTime agoraUtc, DateTime vigenciaUtc)
+        //  - desmarcado, em checklist sem uso ou que ainda nem começou -> apaga;
+        //  - desmarcado, em checklist ativo -> agenda a saída para a próxima semana.
+        private void SincronizarVinculos(
+            WriteBatch batch, string idItem, IEnumerable<DocumentSnapshot> documentos, HashSet<string> desejados,
+            Dictionary<string, string> situacoes, DateTime agoraUtc, DateTime semanaUtc)
         {
-            var snapshot = await Vinculos
-                .WhereEqualTo(nameof(ChecklistPergunta.IdItemChecklist), idItem)
-                .GetSnapshotAsync();
-
             var abertos = new Dictionary<string, (DocumentReference Ref, ChecklistPergunta Dados)>();
-            foreach (var doc in snapshot.Documents)
+            foreach (var doc in documentos)
             {
                 var vinculo = doc.ConvertTo<ChecklistPergunta>();
                 bool encerrado = vinculo.VigenteAte != null && vinculo.VigenteAte.Value.ToDateTime() <= agoraUtc;
@@ -414,6 +466,8 @@ namespace ProjetoISP.Baldan.Controllers
 
             foreach (var (idChecklist, aberto) in abertos)
             {
+                var situacao = situacoes.TryGetValue(idChecklist, out var s) ? s : SituacaoChecklist.Encerrado;
+
                 if (desejados.Contains(idChecklist))
                 {
                     if (aberto.Dados.VigenteAte != null)
@@ -422,24 +476,28 @@ namespace ProjetoISP.Baldan.Controllers
                         batch.Set(aberto.Ref, aberto.Dados);
                     }
                 }
-                else if (aberto.Dados.VigenteDesde.ToDateTime() > agoraUtc)
+                else if (aberto.Dados.VigenteDesde.ToDateTime() > agoraUtc || SituacaoChecklist.AindaNaoEstaValendo(situacao))
                 {
                     batch.Delete(aberto.Ref);
                 }
                 else if (aberto.Dados.VigenteAte == null)
                 {
-                    aberto.Dados.VigenteAte = Timestamp.FromDateTime(vigenciaUtc);
+                    aberto.Dados.VigenteAte = Timestamp.FromDateTime(semanaUtc);
                     batch.Set(aberto.Ref, aberto.Dados);
                 }
             }
 
             foreach (var idChecklist in desejados.Where(c => !abertos.ContainsKey(c)))
             {
+                var desde = situacoes.TryGetValue(idChecklist, out var s) && SituacaoChecklist.AindaNaoEstaValendo(s)
+                    ? agoraUtc
+                    : semanaUtc;
+
                 batch.Create(Vinculos.Document(), new ChecklistPergunta
                 {
                     IdModeloChecklist = idChecklist,
                     IdItemChecklist = idItem,
-                    VigenteDesde = Timestamp.FromDateTime(vigenciaUtc),
+                    VigenteDesde = Timestamp.FromDateTime(desde),
                     VigenteAte = null
                 });
             }

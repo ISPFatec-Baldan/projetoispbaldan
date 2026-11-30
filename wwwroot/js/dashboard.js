@@ -1,31 +1,34 @@
-﻿// Painel: gráfico em rosca "Status de ações" e seletor de período.
+﻿// Painel: gráfico em rosca "Status dos planos de ação" e seletor de período.
 // Os dados chegam do servidor em window.dadosDashboard (definido em Views/Home/Index.cshtml).
 (function () {
     const dados = window.dadosDashboard;
     const canvas = document.getElementById('graficoStatusAcoes');
 
     if (dados && canvas && typeof Chart !== 'undefined') {
+        const total = dados.valores.reduce(function (a, b) { return a + b; }, 0);
+        const vazio = total === 0;
 
-        // Escreve o total no centro da rosca
-        const totalCentral = {
-            id: 'totalCentral',
+        // Escreve o total (ou "Sem planos") no centro da rosca
+        const textoCentral = {
+            id: 'textoCentral',
             afterDraw: function (chart) {
                 const meta = chart.getDatasetMeta(0);
                 if (!meta.data.length) return;
 
                 const centro = meta.data[0];
-                const total = chart.data.datasets[0].data.reduce(function (a, b) { return a + b; }, 0);
                 const ctx = chart.ctx;
 
                 ctx.save();
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.fillStyle = '#111827';
-                ctx.font = '700 30px Inter, system-ui, sans-serif';
-                ctx.fillText(total, centro.x, centro.y - 8);
-                ctx.fillStyle = '#6B7280';
-                ctx.font = '500 12px Inter, system-ui, sans-serif';
-                ctx.fillText('ações', centro.x, centro.y + 16);
+                ctx.fillStyle = vazio ? '#6B7280' : '#111827';
+                ctx.font = (vazio ? '600 16px' : '700 30px') + ' Inter, system-ui, sans-serif';
+                ctx.fillText(vazio ? 'Sem planos' : total, centro.x, centro.y - (vazio ? 0 : 8));
+                if (!vazio) {
+                    ctx.fillStyle = '#6B7280';
+                    ctx.font = '500 12px Inter, system-ui, sans-serif';
+                    ctx.fillText('planos', centro.x, centro.y + 16);
+                }
                 ctx.restore();
             }
         };
@@ -35,10 +38,11 @@
             data: {
                 labels: dados.rotulos,
                 datasets: [{
-                    data: dados.valores,
-                    backgroundColor: dados.cores,
+                    // Sem nenhum plano, desenha um anel cinza só para a tela não parecer quebrada
+                    data: vazio ? [1] : dados.valores,
+                    backgroundColor: vazio ? ['#E5E7EB'] : dados.cores,
                     borderColor: '#FFFFFF',
-                    borderWidth: 3
+                    borderWidth: vazio ? 0 : 3
                 }]
             },
             options: {
@@ -48,9 +52,9 @@
                 plugins: {
                     legend: { position: 'bottom', labels: { usePointStyle: true, padding: 16 } },
                     tooltip: {
+                        enabled: !vazio,
                         callbacks: {
                             label: function (ctx) {
-                                const total = ctx.dataset.data.reduce(function (a, b) { return a + b; }, 0);
                                 const pct = total ? ((ctx.parsed / total) * 100).toFixed(1) : 0;
                                 return ctx.label + ': ' + ctx.parsed + ' (' + pct + '%)';
                             }
@@ -58,12 +62,12 @@
                     }
                 }
             },
-            plugins: [totalCentral]
+            plugins: [textoCentral]
         });
     }
 
     // Seletor de período (Semana / Mês / Trimestre).
-    // TODO: quando os dados forem reais, recarregar indicadores e gráfico para o período escolhido.
+    // TODO: quando for ligado aos dados, recarregar indicadores e gráfico para o período escolhido.
     const botoes = document.querySelectorAll('.periodo-chips button');
     botoes.forEach(function (botao) {
         botao.addEventListener('click', function () {

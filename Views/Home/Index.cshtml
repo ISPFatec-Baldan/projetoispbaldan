@@ -87,8 +87,7 @@
         @if (!Model.SetoresSemana.Any())
         {
             <p class="vazio">
-                Nenhum setor com checklist vinculado.
-                Vincule setores aos checklists em <a asp-controller="ModeloChecklist" asp-action="Index">Checklists</a>.
+                Nenhum checklist ativo nesta semana. Ative um em Checklists. <a asp-controller="ModeloChecklist" asp-action="Index">Checklists</a>.
             </p>
         }
         else
