@@ -45,11 +45,9 @@ namespace ProjetoISP.Baldan.Controllers
 
             var vm = await FirestoreCotaHelper.ExecutarOuPadraoAsync(async () =>
             {
-                var planos = (await Colecao.GetSnapshotAsync()).Documents
-                    .Select(d => d.ConvertTo<PlanoAcao5W2H>())
-                    .ToList();
+                // Planos vêm do cache (descartado quando este sistema grava um plano)
+                var planos = await _cache.ObterPlanosAsync();
 
-                var setoresPorPlano = await SetoresPorPlanoAsync(planos);
                 var usuarios = await NomesUsuariosAsync();
                 var hoje = DateTime.Today;
 
@@ -57,6 +55,9 @@ namespace ProjetoISP.Baldan.Controllers
                     p => p.Key, p => planos.Count(x => x.Status == p.Value));
 
                 var statusDaAba = StatusPlano.PorSituacao[situacao];
+
+                // O setor só é necessário para os cartões da aba aberta
+                var setoresPorPlano = await SetoresPorPlanoAsync(planos.Where(p => p.Status == statusDaAba));
                 var cartoes = planos
                     .Where(p => p.Status == statusDaAba)
                     .Select(p => new CartaoPlano(
@@ -82,11 +83,9 @@ namespace ProjetoISP.Baldan.Controllers
                 cartoes = cartoes.OrderBy(c => c.Plano.Prazo.ToDateTime()).ToList();
 
                 // Não conformidades que ainda não viraram plano
-                var naoConformes = await _db.Collection(Colecoes.ResultadosInspecao)
-                    .WhereEqualTo(nameof(ResultadoInspecao.RespostaColetada), RespostasPadrao.NaoConforme)
-                    .GetSnapshotAsync();
+                var naoConformes = await _cache.ObterNaoConformesAsync();
                 var comPlano = planos.Select(p => p.IdResultadoInspecao).ToHashSet();
-                int semPlano = naoConformes.Documents.Count(d => !comPlano.Contains(d.Id));
+                int semPlano = naoConformes.Count(r => !comPlano.Contains(r.Id!));
 
                 return new PlanosIndexViewModel
                 {
@@ -146,6 +145,7 @@ namespace ProjetoISP.Baldan.Controllers
             plano.DataAnalise = Timestamp.GetCurrentTimestamp();
             plano.AnalisadoPor = User.Identity?.Name;
             await Colecao.Document(id).SetAsync(plano);
+            _cache.Invalidar(Colecoes.PlanosAcao);
 
             return Retorno(id, sucesso: "Plano aprovado. Ele agora está em execução.");
         }
@@ -170,6 +170,7 @@ namespace ProjetoISP.Baldan.Controllers
             plano.DataAnalise = Timestamp.GetCurrentTimestamp();
             plano.AnalisadoPor = User.Identity?.Name;
             await Colecao.Document(id).SetAsync(plano);
+            _cache.Invalidar(Colecoes.PlanosAcao);
 
             return Retorno(id, sucesso: "Ajuste solicitado. O plano voltará para análise quando for corrigido.");
         }
@@ -188,6 +189,7 @@ namespace ProjetoISP.Baldan.Controllers
             plano.Status = StatusPlano.Concluido;
             plano.DataConclusao = Timestamp.GetCurrentTimestamp();
             await Colecao.Document(id).SetAsync(plano);
+            _cache.Invalidar(Colecoes.PlanosAcao);
 
             return Retorno(id, sucesso: "Plano concluído.");
         }
@@ -224,6 +226,7 @@ namespace ProjetoISP.Baldan.Controllers
             batch.Set(Colecao.Document(id), plano);
             batch.Create(_db.Collection(Colecoes.HistoricosPrazo).Document(), historico);
             await batch.CommitAsync();
+            _cache.Invalidar(Colecoes.PlanosAcao);
 
             return Retorno(id, sucesso: "Prazo alterado e registrado no histórico.");
         }
@@ -278,6 +281,7 @@ namespace ProjetoISP.Baldan.Controllers
             Preencher(plano, dados);
 
             var documento = await Colecao.AddAsync(plano);
+            _cache.Invalidar(Colecoes.PlanosAcao);
             TempData["Sucesso"] = "Plano criado e enviado para análise.";
             return RedirectToAction(nameof(Details), new { id = documento.Id });
         }
@@ -350,6 +354,7 @@ namespace ProjetoISP.Baldan.Controllers
             if (reenvio) plano.Status = StatusPlano.Pendente;   // corrigido: volta para análise
 
             await Colecao.Document(id).SetAsync(plano);
+            _cache.Invalidar(Colecoes.PlanosAcao);
 
             TempData["Sucesso"] = reenvio ? "Plano corrigido e reenviado para análise." : "Plano atualizado.";
             return RedirectToAction(nameof(Details), new { id });
@@ -374,6 +379,7 @@ namespace ProjetoISP.Baldan.Controllers
             foreach (var doc in historicos.Documents) batch.Delete(doc.Reference);
             batch.Delete(Colecao.Document(id));
             await batch.CommitAsync();
+            _cache.Invalidar(Colecoes.PlanosAcao);
 
             TempData["Sucesso"] = "Plano excluído.";
             return RedirectToAction(nameof(Index));
@@ -442,8 +448,8 @@ namespace ProjetoISP.Baldan.Controllers
             if (string.IsNullOrEmpty(d.IdResponsavelUsuario)) Erro(nameof(PlanoInput.IdResponsavelUsuario), "Escolha o responsável.");
             else
             {
-                var usuario = await _db.Collection(Colecoes.Usuarios).Document(d.IdResponsavelUsuario).GetSnapshotAsync();
-                if (!usuario.Exists) Erro(nameof(PlanoInput.IdResponsavelUsuario), "Responsável inválido.");
+                var usuarios = await _cache.ObterUsuariosAsync();
+                if (!usuarios.Any(u => u.Id == d.IdResponsavelUsuario)) Erro(nameof(PlanoInput.IdResponsavelUsuario), "Responsável inválido.");
             }
 
             // O resultado de origem: precisa ser "Não conforme" e ainda sem plano (um resultado gera no máximo um plano)
@@ -498,8 +504,8 @@ namespace ProjetoISP.Baldan.Controllers
                 var inspecao = inspecaoSnap.ConvertTo<InspecaoISP>();
                 data = inspecao.DataHoraInicio.ToDateTime().ToLocalTime().ToString("dd/MM/yyyy");
 
-                var setorSnap = await _db.Collection(Colecoes.Setores).Document(inspecao.IdSetor).GetSnapshotAsync();
-                if (setorSnap.Exists) setor = setorSnap.ConvertTo<SetorArea>().Nome;
+                var nomeSetor = (await _cache.ObterSetoresAsync()).FirstOrDefault(s => s.Id == inspecao.IdSetor)?.Nome;
+                if (nomeSetor != null) setor = nomeSetor;
             }
 
             return new ContextoNaoConformidade(
@@ -508,33 +514,23 @@ namespace ProjetoISP.Baldan.Controllers
                 setor, data, resultado.Observacoes, resultado.UrlFotoEvidencia);
         }
 
-        // plano -> nome do setor (via resultado -> inspeção -> setor)
+        // plano -> nome do setor (via resultado -> inspeção -> setor).
+        // Antes: 2 leituras de documento por plano a cada abertura da lista. Agora: a ligação resultado -> setor
+        // é guardada (ela nunca muda), então cada documento é lido uma única vez.
         private async Task<Dictionary<string, string>> SetoresPorPlanoAsync(IEnumerable<PlanoAcao5W2H> planos)
         {
             var lista = planos.ToList();
             var setores = (await _cache.ObterSetoresAsync())
                 .ToDictionary(s => s.Id!, s => s.Nome);
 
-            var idsResultados = lista.Select(p => p.IdResultadoInspecao)
-                .Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
-            var docsResultados = await Task.WhenAll(idsResultados.Select(id =>
-                _db.Collection(Colecoes.ResultadosInspecao).Document(id).GetSnapshotAsync()));
-            var resultados = docsResultados.Where(d => d.Exists)
-                .ToDictionary(d => d.Id, d => d.ConvertTo<ResultadoInspecao>());
-
-            var idsInspecoes = resultados.Values.Select(r => r.IdInspecao).Distinct().ToList();
-            var docsInspecoes = await Task.WhenAll(idsInspecoes.Select(id =>
-                _db.Collection(Colecoes.Inspecoes).Document(id).GetSnapshotAsync()));
-            var inspecoes = docsInspecoes.Where(d => d.Exists)
-                .ToDictionary(d => d.Id, d => d.ConvertTo<InspecaoISP>());
+            var setorDoResultado = await _cache.ObterSetorDosResultadosAsync(lista.Select(p => p.IdResultadoInspecao));
 
             var mapa = new Dictionary<string, string>();
             foreach (var plano in lista)
             {
                 string nome = "—";
-                if (resultados.TryGetValue(plano.IdResultadoInspecao ?? "", out var resultado)
-                    && inspecoes.TryGetValue(resultado.IdInspecao, out var inspecao)
-                    && setores.TryGetValue(inspecao.IdSetor, out var setor))
+                if (setorDoResultado.TryGetValue(plano.IdResultadoInspecao ?? "", out var idSetor)
+                    && setores.TryGetValue(idSetor, out var setor))
                     nome = setor;
 
                 mapa[plano.Id!] = nome;
@@ -550,9 +546,7 @@ namespace ProjetoISP.Baldan.Controllers
         // Dropdowns do formulário: responsáveis e (na criação sem origem) não conformidades sem plano
         private async Task CarregarListasAsync(string? idResultado, string? idResponsavel)
         {
-            var usuariosSnap = await _db.Collection(Colecoes.Usuarios).GetSnapshotAsync();
-            var usuarios = usuariosSnap.Documents
-                .Select(d => d.ConvertTo<Usuario>())
+            var usuarios = (await _cache.ObterUsuariosAsync())
                 .OrderBy(u => u.Nome)
                 .Select(u => new { u.Id, Rotulo = string.IsNullOrWhiteSpace(u.Cargo) ? u.Nome : $"{u.Nome} — {u.Cargo}" })
                 .ToList();
@@ -560,16 +554,11 @@ namespace ProjetoISP.Baldan.Controllers
 
             if (!string.IsNullOrEmpty(idResultado)) return;
 
-            var planos = (await Colecao.GetSnapshotAsync()).Documents
-                .Select(d => d.ConvertTo<PlanoAcao5W2H>().IdResultadoInspecao).ToHashSet();
+            var planos = (await _cache.ObterPlanosAsync()).Select(p => p.IdResultadoInspecao).ToHashSet();
 
-            var naoConformes = await _db.Collection(Colecoes.ResultadosInspecao)
-                .WhereEqualTo(nameof(ResultadoInspecao.RespostaColetada), RespostasPadrao.NaoConforme)
-                .GetSnapshotAsync();
-
-            var opcoes = naoConformes.Documents
-                .Where(d => !planos.Contains(d.Id))
-                .Select(d => new { d.Id, Rotulo = d.ConvertTo<ResultadoInspecao>().DescricaoPerguntaRegistrada ?? "(pergunta)" })
+            var opcoes = (await _cache.ObterNaoConformesAsync())
+                .Where(r => !planos.Contains(r.Id!))
+                .Select(r => new { r.Id, Rotulo = r.DescricaoPerguntaRegistrada ?? "(pergunta)" })
                 .ToList();
             ViewBag.Resultados = new SelectList(opcoes, "Id", "Rotulo", idResultado);
         }

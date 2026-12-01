@@ -56,7 +56,6 @@ namespace ProjetoISP.Baldan.Controllers
 
             var vm = await FirestoreCotaHelper.ExecutarOuPadraoAsync(async () =>
             {
-                Query consulta = Colecao;
                 var agoraLocal = DateTime.Now;
                 DateTime? de = periodo switch
                 {
@@ -64,15 +63,16 @@ namespace ProjetoISP.Baldan.Controllers
                     "mes" => ParaUtc(new DateTime(agoraLocal.Year, agoraLocal.Month, 1)),
                     _ => null
                 };
-                if (de != null)
-                    consulta = consulta.WhereGreaterThanOrEqualTo(nameof(InspecaoISP.DataHoraInicio), Timestamp.FromDateTime(de.Value));
 
-                var inspecoes = (await consulta.GetSnapshotAsync()).Documents
-                    .Select(d => (Id: d.Id, Dados: d.ConvertTo<InspecaoISP>()))
-                    .Where(i => string.IsNullOrEmpty(idSetor) || i.Dados.IdSetor == idSetor)
-                    .Where(i => string.IsNullOrEmpty(status) || i.Dados.Status == status)
-                    .OrderByDescending(i => i.Dados.DataHoraInicio.ToDateTime())
+                // As inspeções do período vêm do cache; os filtros (setor, status, só não conformes) são feitos em
+                // memória, então trocar de filtro não lê o Firestore de novo.
+                var inspecoes = (await _cache.ObterInspecoesDesdeAsync(de))
+                    .Where(i => !string.IsNullOrEmpty(i.Id))
+                    .Where(i => string.IsNullOrEmpty(idSetor) || i.IdSetor == idSetor)
+                    .Where(i => string.IsNullOrEmpty(status) || i.Status == status)
+                    .OrderByDescending(i => i.DataHoraInicio.ToDateTime())
                     .Take(200)
+                    .Select(i => (Id: i.Id!, Dados: i))
                     .ToList();
 
                 var setores = (await _cache.ObterSetoresAsync()).ToDictionary(s => s.Id!, s => s.Nome);
@@ -80,22 +80,9 @@ namespace ProjetoISP.Baldan.Controllers
                 var modelos = await _checklists.ListarAsync();
                 var checklists = modelos.ToDictionary(c => c.Id, c => $"{c.Dados.Nome} v{c.Dados.Versao}");
 
-                // Respostas das inspeções listadas (em blocos de 10)
-                var respostasPorInspecao = new Dictionary<string, List<ResultadoInspecao>>();
-                foreach (var bloco in inspecoes.Select(i => i.Id).Chunk(10))
-                {
-                    var snap = await _db.Collection(Colecoes.ResultadosInspecao)
-                        .WhereIn(nameof(ResultadoInspecao.IdInspecao), bloco)
-                        .GetSnapshotAsync();
-
-                    foreach (var doc in snap.Documents)
-                    {
-                        var r = doc.ConvertTo<ResultadoInspecao>();
-                        if (!respostasPorInspecao.TryGetValue(r.IdInspecao, out var lista))
-                            respostasPorInspecao[r.IdInspecao] = lista = new List<ResultadoInspecao>();
-                        lista.Add(r);
-                    }
-                }
+                // Contagem de respostas de cada inspeção listada. Inspeção finalizada/cancelada não muda mais,
+                // então a contagem dela fica guardada: só as novas ou em andamento vão ao Firestore.
+                var resumos = await _cache.ObterResumosRespostasAsync(inspecoes.Select(i => i.Dados));
 
                 // Total de perguntas de cada inspeção: as do checklist na data em que ela começou (via cache)
                 var vinculosPorChecklist = (await _cache.ObterChecklistPerguntasAsync())
@@ -105,15 +92,15 @@ namespace ProjetoISP.Baldan.Controllers
                 var linhas = new List<InspecaoLinha>();
                 foreach (var (id, dados) in inspecoes)
                 {
-                    var respostas = respostasPorInspecao.TryGetValue(id, out var r) ? r : new List<ResultadoInspecao>();
+                    var resumo = resumos.TryGetValue(id, out var r) ? r : new ResumoRespostas(0, 0, 0);
                     var inicio = dados.DataHoraInicio.ToDateTime();
 
                     int total = vinculosPorChecklist.TryGetValue(dados.IdModeloChecklist, out var vinculos)
                         ? vinculos.Where(v => VigenciaService.Vigente(v, inicio)).Select(v => v.IdItemChecklist).Distinct().Count()
                         : 0;
 
-                    int conformes = respostas.Count(x => x.RespostaColetada == RespostasPadrao.Conforme);
-                    int naoConformes = respostas.Count(x => x.RespostaColetada == RespostasPadrao.NaoConforme);
+                    int conformes = resumo.Conformes;
+                    int naoConformes = resumo.NaoConformes;
                     decimal? taxa = conformes + naoConformes == 0
                         ? null
                         : Math.Round(conformes * 100m / (conformes + naoConformes), 1);
@@ -125,7 +112,7 @@ namespace ProjetoISP.Baldan.Controllers
                         setores.TryGetValue(dados.IdSetor ?? "", out var setor) ? setor : "—",
                         usuarios.TryGetValue(dados.IdInspetorUsuario ?? "", out var inspetor) ? inspetor : "—",
                         checklists.TryGetValue(dados.IdModeloChecklist ?? "", out var checklist) ? checklist : "—",
-                        dados.Status, total, respostas.Count, conformes, naoConformes, taxa));
+                        dados.Status, total, resumo.Total, conformes, naoConformes, taxa));
                 }
 
                 var agoraUtc = DateTime.UtcNow;
@@ -181,17 +168,21 @@ namespace ProjetoISP.Baldan.Controllers
             if (ativo == null)
                 return await CreateComErro("Não há checklist ativo nesta semana. Ative um em Checklists.");
 
-            if (string.IsNullOrEmpty(idSetor) || !await ExisteAsync(Colecoes.Setores, idSetor))
+            if (string.IsNullOrEmpty(idSetor) || !(await _cache.ObterSetoresAsync()).Any(s => s.Id == idSetor))
                 return await CreateComErro("Escolha o setor.");
 
-            if (string.IsNullOrEmpty(idInspetor) || !await ExisteAsync(Colecoes.Usuarios, idInspetor))
+            if (string.IsNullOrEmpty(idInspetor) || !(await _cache.ObterUsuariosAsync()).Any(u => u.Id == idInspetor))
                 return await CreateComErro("Escolha o inspetor.");
 
             var inicioSemana = ParaUtc(VigenciaService.InicioDaSemanaLocal(DateTime.Now));
-            var daSemana = (await Colecao.WhereEqualTo(nameof(InspecaoISP.IdSetor), idSetor).GetSnapshotAsync()).Documents
+
+            // Lê só as inspeções da semana (antes lia o histórico inteiro do setor, que cresce toda semana).
+            // Esta checagem não usa o cache: precisa enxergar uma inspeção criada agora há pouco.
+            var daSemana = (await Colecao
+                    .WhereGreaterThanOrEqualTo(nameof(InspecaoISP.DataHoraInicio), Timestamp.FromDateTime(inicioSemana))
+                    .GetSnapshotAsync()).Documents
                 .Select(d => (Id: d.Id, Dados: d.ConvertTo<InspecaoISP>()))
-                .FirstOrDefault(i => i.Dados.Status != StatusInspecao.Cancelada
-                                     && i.Dados.DataHoraInicio.ToDateTime() >= inicioSemana);
+                .FirstOrDefault(i => i.Dados.IdSetor == idSetor && i.Dados.Status != StatusInspecao.Cancelada);
 
             if (daSemana.Dados != null)
             {
@@ -210,6 +201,7 @@ namespace ProjetoISP.Baldan.Controllers
             };
 
             var documento = await Colecao.AddAsync(inspecao);
+            _cache.Invalidar(Colecoes.Inspecoes);
             TempData["Sucesso"] = "Inspeção iniciada com o checklist ativo.";
             return RedirectToAction(nameof(Details), new { id = documento.Id });
         }
@@ -256,6 +248,8 @@ namespace ProjetoISP.Baldan.Controllers
             inspecao.Status = StatusInspecao.Finalizada;
             inspecao.DataHoraFim = Timestamp.GetCurrentTimestamp();
             await Colecao.Document(id).SetAsync(inspecao);
+            _cache.Invalidar(Colecoes.Inspecoes);
+            _cache.InvalidarResumoInspecao(id);
 
             TempData["Sucesso"] = "Inspeção finalizada.";
             return RedirectToAction(nameof(Details), new { id });
@@ -278,6 +272,8 @@ namespace ProjetoISP.Baldan.Controllers
             inspecao.Status = StatusInspecao.Cancelada;
             inspecao.DataHoraFim = Timestamp.GetCurrentTimestamp();
             await Colecao.Document(id).SetAsync(inspecao);
+            _cache.Invalidar(Colecoes.Inspecoes);
+            _cache.InvalidarResumoInspecao(id);
 
             TempData["Sucesso"] = "Inspeção cancelada.";
             return RedirectToAction(nameof(Details), new { id });
@@ -301,10 +297,18 @@ namespace ProjetoISP.Baldan.Controllers
                     .WhereEqualTo(nameof(ResultadoInspecao.IdInspecao), id)
                     .GetSnapshotAsync()).Documents;
 
-            var idsRespostas = respostas.Select(d => d.Id).ToHashSet();
-            var planos = (await _db.Collection(Colecoes.PlanosAcao).GetSnapshotAsync()).Documents
-                .Select(d => d.ConvertTo<PlanoAcao5W2H>().IdResultadoInspecao);
-            if (planos.Any(idsRespostas.Contains))
+            // Procura plano ligado às respostas desta inspeção (lê só os planos encontrados, não a coleção inteira)
+            bool temPlano = false;
+            foreach (var bloco in respostas.Select(d => d.Id).Chunk(10))
+            {
+                var encontrados = await _db.Collection(Colecoes.PlanosAcao)
+                    .WhereIn(nameof(PlanoAcao5W2H.IdResultadoInspecao), bloco)
+                    .Limit(1)
+                    .GetSnapshotAsync();
+                if (encontrados.Count > 0) { temPlano = true; break; }
+            }
+
+            if (temPlano)
             {
                 TempData["Erro"] = "Não é possível excluir: há plano de ação ligado a respostas desta inspeção.";
                 return RedirectToAction(nameof(Details), new { id });
@@ -316,6 +320,9 @@ namespace ProjetoISP.Baldan.Controllers
                 foreach (var referencia in bloco) batch.Delete(referencia);
                 await batch.CommitAsync();
             }
+
+            _cache.Invalidar(Colecoes.Inspecoes, Colecoes.ResultadosInspecao);
+            _cache.InvalidarResumoInspecao(id);
 
             TempData["Sucesso"] = "Inspeção excluída.";
             return RedirectToAction(nameof(Index));
@@ -332,15 +339,6 @@ namespace ProjetoISP.Baldan.Controllers
 
             var snapshot = await Colecao.Document(id).GetSnapshotAsync();
             return snapshot.Exists ? snapshot.ConvertTo<InspecaoISP>() : null;
-        }
-
-        private async Task<bool> ExisteAsync(string colecao, string id) =>
-            (await _db.Collection(colecao).Document(id).GetSnapshotAsync()).Exists;
-
-        private async Task<Dictionary<string, string>> NomesAsync<T>(string colecao, Func<T, string> nome)
-        {
-            var snapshot = await _db.Collection(colecao).GetSnapshotAsync();
-            return snapshot.Documents.ToDictionary(d => d.Id, d => nome(d.ConvertTo<T>()));
         }
 
         private async Task CarregarListasAsync()
@@ -369,20 +367,17 @@ namespace ProjetoISP.Baldan.Controllers
         {
             var inicio = inspecao.DataHoraInicio.ToDateTime();
 
-            var setor = await NomeDeAsync<SetorArea>(Colecoes.Setores, inspecao.IdSetor, s => s.Nome);
-            var inspetor = await NomeDeAsync<Usuario>(Colecoes.Usuarios, inspecao.IdInspetorUsuario, u => u.Nome);
+            // Setor, inspetor, checklist, perguntas, tópicos e vínculos são cadastros: vêm do cache.
+            // Só as respostas desta inspeção são lidas ao vivo (precisam aparecer assim que forem dadas).
+            var setor = (await _cache.ObterSetoresAsync()).FirstOrDefault(s => s.Id == inspecao.IdSetor)?.Nome ?? "—";
+            var inspetor = (await _cache.ObterUsuariosAsync()).FirstOrDefault(u => u.Id == inspecao.IdInspetorUsuario)?.Nome ?? "—";
 
-            var checklistSnap = await _db.Collection(Colecoes.ModelosChecklist).Document(inspecao.IdModeloChecklist).GetSnapshotAsync();
-            var checklist = checklistSnap.Exists
-                ? $"{checklistSnap.ConvertTo<ModeloChecklist>().Nome} v{checklistSnap.ConvertTo<ModeloChecklist>().Versao}"
-                : "—";
+            var modelo = (await _checklists.ListarAsync()).FirstOrDefault(c => c.Id == inspecao.IdModeloChecklist);
+            var checklist = modelo.Dados != null ? $"{modelo.Dados.Nome} v{modelo.Dados.Versao}" : "—";
 
             // Perguntas do checklist na data em que a inspeção começou
-            var idsDoChecklist = (await _db.Collection(Colecoes.ChecklistPerguntas)
-                    .WhereEqualTo(nameof(ChecklistPergunta.IdModeloChecklist), inspecao.IdModeloChecklist)
-                    .GetSnapshotAsync()).Documents
-                .Select(d => d.ConvertTo<ChecklistPergunta>())
-                .Where(v => VigenciaService.Vigente(v, inicio))
+            var idsDoChecklist = (await _cache.ObterChecklistPerguntasAsync())
+                .Where(v => v.IdModeloChecklist == inspecao.IdModeloChecklist && VigenciaService.Vigente(v, inicio))
                 .Select(v => v.IdItemChecklist)
                 .ToHashSet();
 
@@ -393,13 +388,15 @@ namespace ProjetoISP.Baldan.Controllers
                 .ToList();
             var respostaPorItem = respostas.GroupBy(r => r.Dados.IdItemChecklist).ToDictionary(g => g.Key, g => g.First());
 
-            var itens = (await _db.Collection(Colecoes.ItensChecklist).GetSnapshotAsync()).Documents
-                .ToDictionary(d => d.Id, d => d.ConvertTo<ItemChecklist>());
+            var itens = (await _cache.ObterItensChecklistAsync())
+                .Where(i => !string.IsNullOrEmpty(i.Id))
+                .ToDictionary(i => i.Id!, i => i);
             var topicos = (await _cache.ObterTopicosAsync()).ToDictionary(t => t.Id!, t => t.Nome);
 
-            // Plano de ação de cada resposta (resultado -> plano)
-            var planoPorResultado = (await _db.Collection(Colecoes.PlanosAcao).GetSnapshotAsync()).Documents
-                .Select(d => (Id: d.Id, Dados: d.ConvertTo<PlanoAcao5W2H>()))
+            // Plano de ação de cada resposta (resultado -> plano), a partir do cache de planos
+            var planoPorResultado = (await _cache.ObterPlanosAsync())
+                .Where(p => !string.IsNullOrEmpty(p.Id))
+                .Select(p => (Id: p.Id!, Dados: p))
                 .GroupBy(p => p.Dados.IdResultadoInspecao)
                 .ToDictionary(g => g.Key, g => g.First());
 
@@ -458,14 +455,6 @@ namespace ProjetoISP.Baldan.Controllers
                 NaoConformesSemPlano = linhas.Count(l =>
                     l.Linha.Resposta?.RespostaColetada == RespostasPadrao.NaoConforme && l.Linha.IdPlano == null)
             };
-        }
-
-        private async Task<string> NomeDeAsync<T>(string colecao, string? id, Func<T, string> nome)
-        {
-            if (string.IsNullOrEmpty(id)) return "—";
-
-            var snapshot = await _db.Collection(colecao).Document(id).GetSnapshotAsync();
-            return snapshot.Exists ? nome(snapshot.ConvertTo<T>()) : "—";
         }
     }
 }

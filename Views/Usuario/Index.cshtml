@@ -1,17 +1,52 @@
-@model IEnumerable<ProjetoISP.Baldan.Models.Acesso.Usuario>
+﻿@model IEnumerable<ProjetoISP.Baldan.Models.Acesso.Usuario>
+
 @{
     ViewData["Title"] = "Usuários";
     Layout = "_LayoutISP";
-    var setores = (Dictionary<string,string>)ViewBag.NomesSetores;
+    var setores = (Dictionary<string, string>)ViewBag.NomesSetores;
 }
-<div class="pagina-topo"><div><h1 class="pagina-titulo">Usuários</h1><p class="pagina-sub">Usuários cadastrados no sistema.</p></div></div>
+
+<div class="pagina-topo"><div><h1 class="pagina-titulo">Usuários</h1><p class="pagina-sub">Gerencie os registros cadastrados.</p></div></div>
+
 <partial name="_Mensagens" />
-<div class="painel-cadastro">
-@if (!Model.Any()) { <p class="vazio">Nenhum usuário cadastrado.</p> }
-else {
-<table class="table table-striped align-middle">
-<thead><tr><th>Nome</th><th>Cargo</th><th>E-mail</th><th>Perfil</th><th>Setor</th></tr></thead>
-<tbody>@foreach(var item in Model) { <tr><td>@item.Nome</td><td>@item.Cargo</td><td>@item.Email</td><td>@item.PerfilAcesso</td><td>@(setores.TryGetValue(item.IdSetor ?? "",out var nome) ? nome : "—")</td></tr> }</tbody>
-</table>
+
+<p>
+    <a asp-action="Create" class="btn btn-primary">Novo usuário</a>
+</p>
+
+@if (!Model.Any())
+{
+    <div class="painel-cadastro"><p class="vazio">Nenhum usuário cadastrado.</p></div>
 }
-</div>
+else
+{
+    <table class="table tabela-isp table-striped align-middle">
+        <thead>
+            <tr>
+                <th>Nome</th>
+                <th>Cargo</th>
+                <th>E-mail</th>
+                <th>Perfil</th>
+                <th>Setor</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var item in Model)
+            {
+                <tr>
+                    <td>@item.Nome</td>
+                    <td>@item.Cargo</td>
+                    <td>@item.Email</td>
+                    <td>@item.PerfilAcesso</td>
+                    <td>@(setores.TryGetValue(item.IdSetor ?? "", out var nomeSetor) ? nomeSetor : "—")</td>
+                    <td class="text-end">
+                        <a asp-action="Details" asp-route-id="@item.Id" class="btn btn-sm btn-outline-secondary">Detalhes</a>
+                        <a asp-action="Edit" asp-route-id="@item.Id" class="btn btn-sm btn-outline-primary">Editar</a>
+                        <a asp-action="Delete" asp-route-id="@item.Id" class="btn btn-sm btn-outline-danger">Excluir</a>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}

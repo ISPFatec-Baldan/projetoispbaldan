@@ -12,10 +12,12 @@ namespace ProjetoISP.Baldan.Controllers
     public class HistoricoPrazo5W2HController : Controller
     {
         private readonly FirestoreDb _db;
+        private readonly FirestoreCacheService _cache;
 
-        public HistoricoPrazo5W2HController(FirestoreDb db)
+        public HistoricoPrazo5W2HController(FirestoreDb db, FirestoreCacheService cache)
         {
             _db = db;
+            _cache = cache;
         }
 
         private CollectionReference Colecao => _db.Collection(Colecoes.HistoricosPrazo);
@@ -61,8 +63,11 @@ namespace ProjetoISP.Baldan.Controllers
 
         private async Task<Dictionary<string, string>> DescricoesPlanosAsync()
         {
-            var snapshot = await _db.Collection(Colecoes.PlanosAcao).GetSnapshotAsync();
-            return snapshot.Documents.ToDictionary(d => d.Id, d => d.ConvertTo<PlanoAcao5W2H>().DescricaoDesvio);
+            // Planos vêm do cache (antes: lia todos os planos a cada abertura do histórico)
+            var planos = await _cache.ObterPlanosAsync();
+            return planos
+                .Where(p => !string.IsNullOrEmpty(p.Id))
+                .ToDictionary(p => p.Id!, p => p.DescricaoDesvio);
         }
     }
 }

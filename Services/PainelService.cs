@@ -28,6 +28,28 @@ namespace ProjetoISP.Baldan.Services
         }
 
         /// <summary>
+        /// Painel pronto, vindo do cache (5 min por padrão). O cálculo completo lê várias coleções do Firestore;
+        /// com o cache, abrir a tela inicial várias vezes seguidas não gasta cota. O cache é descartado quando
+        /// este sistema grava inspeções, respostas, planos, setores, checklists ou perguntas.
+        /// O objeto devolvido é compartilhado: a tela só pode LER.
+        /// </summary>
+        public Task<DashboardViewModel> ObterAsync() =>
+            _cache.ObterOuCriarAsync(
+                "fs_cache:painel",
+                _cache.TtlPainel,
+                new[]
+                {
+                    Colecoes.Inspecoes, Colecoes.ResultadosInspecao, Colecoes.PlanosAcao, Colecoes.Setores,
+                    Colecoes.ModelosChecklist, Colecoes.ItensChecklist
+                },
+                async () =>
+                {
+                    var vm = new DashboardViewModel();
+                    await PreencherAsync(vm);
+                    return vm;
+                });
+
+        /// <summary>
         /// Preenche com dados reais: checklists por setor, lista de setores do filtro, taxa de conformidade,
         /// inspeções do mês, não conformidades reincidentes e os avisos.
         /// (Planos de ação e o gráfico de status também vêm do Firestore.)
@@ -56,12 +78,7 @@ namespace ProjetoISP.Baldan.Services
             var setoresEsperados = checklistAtivo == null ? new HashSet<string>() : setores.Keys.ToHashSet();
 
             // ---------- inspeções (desde o início do mês anterior) ----------
-            var inspecoesSnap = await _db.Collection(Colecoes.Inspecoes)
-                .WhereGreaterThanOrEqualTo(nameof(InspecaoISP.DataHoraInicio), Timestamp.FromDateTime(inicioMesAnterior))
-                .GetSnapshotAsync();
-
-            var inspecoes = inspecoesSnap.Documents
-                .Select(d => d.ConvertTo<InspecaoISP>())
+            var inspecoes = (await _cache.ObterInspecoesDesdeAsync(inicioMesAnterior))
                 .Where(i => i.Status != StatusInspecao.Cancelada)
                 .ToList();
 
@@ -127,8 +144,7 @@ namespace ProjetoISP.Baldan.Services
             int perguntasNaoAplicaveis = uso.Values.Count(u => u.AvisoNaoAplicavel);
 
             // ---------- planos de ação ----------
-            var planosSnap = await _db.Collection(Colecoes.PlanosAcao).GetSnapshotAsync();
-            var statusDosPlanos = planosSnap.Documents.Select(d => d.ConvertTo<PlanoAcao5W2H>().Status).ToList();
+            var statusDosPlanos = (await _cache.ObterPlanosAsync()).Select(p => p.Status).ToList();
             int ContarPlanos(string status) => statusDosPlanos.Count(x => x == status);
 
             vm.PlanosPendentesAnalise = ContarPlanos(StatusPlano.Pendente);

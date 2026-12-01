@@ -22,9 +22,9 @@ namespace ProjetoISP.Baldan.Controllers
         // Tela inicial (painel)
         public async Task<IActionResult> Index()
         {
-            var vm = DashboardViewModel.Exemplo();   // base: só "planos pendentes" e gráfico ainda de exemplo
-            if (!await FirestoreCotaHelper.ExecutarOuIgnorarAsync(() => _painel.PreencherAsync(vm), HttpContext))
-                vm = DashboardViewModel.Exemplo();
+            // O painel vem do cache (ver PainelService.ObterAsync): abrir a tela inicial de novo não lê o Firestore.
+            var vm = await FirestoreCotaHelper.ExecutarOuPadraoAsync(
+                () => _painel.ObterAsync(), DashboardViewModel.Exemplo(), HttpContext);
             return View(vm);
         }
 

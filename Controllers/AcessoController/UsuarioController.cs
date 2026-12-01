@@ -192,8 +192,8 @@ namespace ProjetoISP.Baldan.Controllers
 
             if (!string.IsNullOrEmpty(usuario.IdSetor))
             {
-                var setor = await _db.Collection(Colecoes.Setores).Document(usuario.IdSetor).GetSnapshotAsync();
-                if (!setor.Exists)
+                var setores = await _cache.ObterSetoresAsync();
+                if (!setores.Any(s => s.Id == usuario.IdSetor))
                     ModelState.AddModelError(nameof(Usuario.IdSetor), "Setor inválido.");
             }
         }

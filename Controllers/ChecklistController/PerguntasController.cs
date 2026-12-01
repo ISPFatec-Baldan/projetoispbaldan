@@ -332,7 +332,6 @@ namespace ProjetoISP.Baldan.Controllers
                 SincronizarVinculos(batch, id, vinculos, new HashSet<string>(), situacoes, agora, _vigencia.InicioDeVigenciaUtc());
                 await batch.CommitAsync();
                 _cache.Invalidar(Colecoes.ItensChecklist, Colecoes.ChecklistPerguntas);
-            _cache.Invalidar(Colecoes.ItensChecklist, Colecoes.ChecklistPerguntas);
 
                 TempData["Sucesso"] = $"Pergunta desativada. Ela sai dos checklists ativos {_vigencia.TextoVigencia()} e continua no histórico.";
             }
@@ -348,7 +347,6 @@ namespace ProjetoISP.Baldan.Controllers
                 batch.Delete(Colecao.Document(id));
                 await batch.CommitAsync();
                 _cache.Invalidar(Colecoes.ItensChecklist, Colecoes.ChecklistPerguntas);
-            _cache.Invalidar(Colecoes.ItensChecklist, Colecoes.ChecklistPerguntas);
 
                 TempData["Sucesso"] = "Pergunta excluída.";
             }
@@ -398,12 +396,12 @@ namespace ProjetoISP.Baldan.Controllers
             if (string.IsNullOrEmpty(nome)) return BadRequest("Digite o nome do tópico.");
             if (nome.Length > 60) return BadRequest("O nome do tópico pode ter no máximo 60 caracteres.");
 
-            var existentes = await _db.Collection(Colecoes.Topicos).GetSnapshotAsync();
-            var igual = existentes.Documents.FirstOrDefault(d =>
-                string.Equals(d.ConvertTo<Topico>().Nome, nome, StringComparison.OrdinalIgnoreCase));
+            var existentes = await _cache.ObterTopicosAsync();
+            var igual = existentes.FirstOrDefault(t =>
+                string.Equals(t.Nome, nome, StringComparison.OrdinalIgnoreCase));
 
             if (igual != null)
-                return Json(new { id = igual.Id, nome = igual.ConvertTo<Topico>().Nome, existente = true });
+                return Json(new { id = igual.Id, nome = igual.Nome, existente = true });
 
             var documento = await _db.Collection(Colecoes.Topicos).AddAsync(new Topico { Nome = nome });
             _cache.Invalidar(Colecoes.Topicos);
@@ -451,8 +449,7 @@ namespace ProjetoISP.Baldan.Controllers
 
         private async Task<bool> TopicoExisteAsync(string idTopico)
         {
-            var snapshot = await _db.Collection(Colecoes.Topicos).Document(idTopico).GetSnapshotAsync();
-            return snapshot.Exists;
+            return (await _cache.ObterTopicosAsync()).Any(t => t.Id == idTopico);
         }
 
         // id do checklist -> situação (Ativo, Agendado, Rascunho, Encerrado)

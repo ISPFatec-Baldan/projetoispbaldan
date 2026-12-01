@@ -244,15 +244,14 @@ namespace ProjetoISP.Baldan.Controllers
             var agora = DateTime.UtcNow;
 
             // Perguntas que continuam no checklist: vínculos ainda abertos, sem saída agendada, de perguntas ativas
-            var itensAtivos = (await _db.Collection(Colecoes.ItensChecklist).GetSnapshotAsync()).Documents
-                .Where(d => d.ConvertTo<ItemChecklist>().Ativo)
-                .Select(d => d.Id)
+            // Perguntas e vínculos vêm do cache (antes: lia a coleção inteira de perguntas)
+            var itensAtivos = (await _cache.ObterItensChecklistAsync())
+                .Where(i => i.Ativo && !string.IsNullOrEmpty(i.Id))
+                .Select(i => i.Id!)
                 .ToHashSet();
 
-            var vinculos = (await _db.Collection(Colecoes.ChecklistPerguntas)
-                    .WhereEqualTo(nameof(ChecklistPergunta.IdModeloChecklist), id)
-                    .GetSnapshotAsync()).Documents
-                .Select(d => d.ConvertTo<ChecklistPergunta>())
+            var vinculos = (await _cache.ObterChecklistPerguntasAsync())
+                .Where(v => v.IdModeloChecklist == id)
                 .Where(v => v.VigenteAte == null && itensAtivos.Contains(v.IdItemChecklist))
                 .Select(v => v.IdItemChecklist)
                 .Distinct()
@@ -362,8 +361,10 @@ namespace ProjetoISP.Baldan.Controllers
                 var batch = _db.StartBatch();
                 foreach (var escrita in bloco) escrita(batch);
                 await batch.CommitAsync();
-            _cache.Invalidar(Colecoes.ModelosChecklist);
             }
+
+            // Duplicar e Excluir criam/apagam vínculos de perguntas além do checklist
+            _cache.Invalidar(Colecoes.ModelosChecklist, Colecoes.ChecklistPerguntas);
         }
     }
 }

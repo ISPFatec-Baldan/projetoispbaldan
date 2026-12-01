@@ -23,7 +23,7 @@
         <h1 class="pagina-titulo">Gestão dos planos de ação</h1>
         <p class="pagina-sub">Planos criados a partir das não conformidades das inspeções.</p>
     </div>
-    <a asp-action="Create" class="btn btn-primary">+ Novo plano</a>
+
 </div>
 
 @if (Model.NaoConformidadesSemPlano > 0)
@@ -32,7 +32,6 @@
         <span>
             @Model.NaoConformidadesSemPlano @(Model.NaoConformidadesSemPlano == 1 ? "não conformidade ainda sem plano de ação" : "não conformidades ainda sem plano de ação")
         </span>
-        <a asp-action="Create" class="btn btn-sm btn-outline-secondary">Criar plano</a>
     </div>
 }
 

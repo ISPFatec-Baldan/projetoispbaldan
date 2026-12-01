@@ -1,0 +1,27 @@
+﻿@model ProjetoISP.Baldan.Models.Acesso.Usuario
+
+@{
+    ViewData["Title"] = "Detalhes do usuário";
+}
+
+<h1>Detalhes do usuário</h1>
+
+<dl class="row">
+    <dt class="col-sm-2">Nome</dt>
+    <dd class="col-sm-10">@Model.Nome</dd>
+
+    <dt class="col-sm-2">Cargo</dt>
+    <dd class="col-sm-10">@Model.Cargo</dd>
+
+    <dt class="col-sm-2">E-mail</dt>
+    <dd class="col-sm-10">@Model.Email</dd>
+
+    <dt class="col-sm-2">Perfil de acesso</dt>
+    <dd class="col-sm-10">@Model.PerfilAcesso</dd>
+
+    <dt class="col-sm-2">Setor</dt>
+    <dd class="col-sm-10">@ViewBag.NomeSetor</dd>
+</dl>
+
+<a asp-action="Edit" asp-route-id="@Model.Id" class="btn btn-primary">Editar</a>
+<a asp-action="Index" class="btn btn-secondary">Voltar</a>

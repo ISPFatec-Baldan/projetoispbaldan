@@ -1,4 +1,5 @@
 using Google.Cloud.Firestore;
+using Grpc.Core;
 using ProjetoISP.Baldan.Models.Checklist;
 using ProjetoISP.Baldan.Models.Inspecoes;
 using ProjetoISP.Baldan.Models.Setores;
@@ -19,16 +20,23 @@ namespace ProjetoISP.Baldan.Services
     /// </summary>
     public class RecorrenciaService
     {
+        // Vira true se o Firestore reclamar que falta o índice da consulta "últimas respostas da pergunta".
+        // A partir daí usamos o caminho antigo (mais caro, mas que não precisa de índice).
+        private static volatile bool _semIndiceUso;
+
         private readonly FirestoreDb _db;
         private readonly FirestoreCacheService _cache;
+        private readonly ILogger<RecorrenciaService> _logger;
 
         /// <summary>Quantos checklists seguidos "não aplicável" geram o aviso (padrão 10).</summary>
         public int UltimosChecklists { get; }
 
-        public RecorrenciaService(FirestoreDb db, FirestoreCacheService cache, IConfiguration configuracao)
+        public RecorrenciaService(
+            FirestoreDb db, FirestoreCacheService cache, IConfiguration configuracao, ILogger<RecorrenciaService> logger)
         {
             _db = db;
             _cache = cache;
+            _logger = logger;
 
             // Opcional, no appsettings.json: "Recorrencia": { "UltimosChecklistsNaoAplicavel": 10 }
             var configurado = configuracao.GetValue<int?>("Recorrencia:UltimosChecklistsNaoAplicavel");
@@ -37,42 +45,89 @@ namespace ProjetoISP.Baldan.Services
 
         // ------------------------------------------------------------------
         // Aviso laranja: pergunta "não aplicável" nos últimos N checklists
+        //
+        // Antes: cada abertura do painel / da tela Perguntas lia TODAS as respostas de TODAS as perguntas.
+        // Agora: o resultado de todas as perguntas é calculado de uma vez, guardado em cache (15 min por padrão)
+        // e, por pergunta, lê só a contagem + as últimas N respostas.
         // ------------------------------------------------------------------
         public async Task<Dictionary<string, UsoPergunta>> AnalisarPerguntasAsync(IEnumerable<string> idsItens)
         {
-            var ids = idsItens.Distinct().ToList();
-            var respostasPorItem = ids.ToDictionary(id => id, _ => new List<ResultadoInspecao>());
+            var todos = await _cache.ObterOuCriarAsync(
+                "fs_cache:usoPerguntas", _cache.TtlUsoPerguntas, Array.Empty<string>(), CalcularUsoDeTodasAsync);
 
-            // A consulta "in" aceita poucos valores por vez: busca em blocos de 10 perguntas.
-            foreach (var bloco in ids.Chunk(10))
+            // Pergunta criada depois do último cálculo ainda não tem respostas.
+            return idsItens
+                .Distinct()
+                .ToDictionary(id => id, id => todos.TryGetValue(id, out var uso) ? uso : new UsoPergunta(0, false));
+        }
+
+        private async Task<Dictionary<string, UsoPergunta>> CalcularUsoDeTodasAsync()
+        {
+            var itens = await _cache.ObterItensChecklistAsync();
+            var ids = itens.Where(i => !string.IsNullOrEmpty(i.Id)).Select(i => i.Id!).Distinct().ToList();
+
+            var resultados = new System.Collections.Concurrent.ConcurrentDictionary<string, UsoPergunta>();
+            using var limite = new SemaphoreSlim(8);   // no máximo 8 consultas ao mesmo tempo
+
+            await Task.WhenAll(ids.Select(async id =>
             {
-                var snapshot = await _db.Collection(Colecoes.ResultadosInspecao)
-                    .WhereIn(nameof(ResultadoInspecao.IdItemChecklist), bloco)
-                    .GetSnapshotAsync();
+                await limite.WaitAsync();
+                try { resultados[id] = await AnalisarUmaPerguntaAsync(id); }
+                finally { limite.Release(); }
+            }));
 
-                foreach (var doc in snapshot.Documents)
+            return new Dictionary<string, UsoPergunta>(resultados);
+        }
+
+        private async Task<UsoPergunta> AnalisarUmaPerguntaAsync(string idItem)
+        {
+            Query respostasDaPergunta = _db.Collection(Colecoes.ResultadosInspecao)
+                .WhereEqualTo(nameof(ResultadoInspecao.IdItemChecklist), idItem);
+
+            if (!_semIndiceUso)
+            {
+                try
                 {
-                    var resultado = doc.ConvertTo<ResultadoInspecao>();
-                    if (respostasPorItem.TryGetValue(resultado.IdItemChecklist, out var lista))
-                        lista.Add(resultado);
+                    // Contagem agregada: custa ~1 leitura a cada 1.000 respostas, em vez de 1 por resposta.
+                    var total = (int)((await respostasDaPergunta.Count().GetSnapshotAsync()).Count ?? 0);
+
+                    // Sem respostas suficientes, o aviso é impossível: não precisa ler nada.
+                    if (total < UltimosChecklists)
+                        return new UsoPergunta(total, false);
+
+                    // Exige o índice composto: IdItemChecklist (crescente) + DataRegistro (decrescente).
+                    var ultimas = (await respostasDaPergunta
+                            .OrderByDescending(nameof(ResultadoInspecao.DataRegistro))
+                            .Limit(UltimosChecklists)
+                            .GetSnapshotAsync()).Documents
+                        .Select(d => d.ConvertTo<ResultadoInspecao>())
+                        .ToList();
+
+                    return new UsoPergunta(total, TodasNaoAplicaveis(ultimas));
+                }
+                catch (RpcException ex) when (ex.StatusCode == StatusCode.FailedPrecondition)
+                {
+                    _semIndiceUso = true;
+                    _logger.LogWarning(ex,
+                        "Falta o índice composto de resultadosInspecao (IdItemChecklist + DataRegistro desc). " +
+                        "Crie-o pelo link da mensagem de erro para reduzir as leituras do Firestore. " +
+                        "Enquanto isso, o aviso de \"não aplicável\" usa a leitura completa.");
                 }
             }
 
-            var uso = new Dictionary<string, UsoPergunta>();
-            foreach (var (id, respostas) in respostasPorItem)
-            {
-                var ultimas = respostas
-                    .OrderByDescending(r => r.DataRegistro.ToDateTime())
-                    .Take(UltimosChecklists)
-                    .ToList();
+            // Caminho antigo (sem índice): lê todas as respostas da pergunta.
+            var snapshot = await respostasDaPergunta.GetSnapshotAsync();
+            var respostas = snapshot.Documents.Select(d => d.ConvertTo<ResultadoInspecao>()).ToList();
+            var maisRecentes = respostas
+                .OrderByDescending(r => r.DataRegistro.ToDateTime())
+                .Take(UltimosChecklists)
+                .ToList();
 
-                bool aviso = ultimas.Count == UltimosChecklists
-                             && ultimas.All(r => r.RespostaColetada == RespostasPadrao.NaoAplicavel);
-
-                uso[id] = new UsoPergunta(respostas.Count, aviso);
-            }
-            return uso;
+            return new UsoPergunta(respostas.Count, TodasNaoAplicaveis(maisRecentes));
         }
+
+        private bool TodasNaoAplicaveis(List<ResultadoInspecao> ultimas) =>
+            ultimas.Count == UltimosChecklists && ultimas.All(r => r.RespostaColetada == RespostasPadrao.NaoAplicavel);
 
         // ------------------------------------------------------------------
         // Não conformidades reincidentes
@@ -82,17 +137,17 @@ namespace ProjetoISP.Baldan.Services
         // A data considerada é a da última inspeção da sequência.
         // Só inspeções FINALIZADAS entram na conta (em andamento ou canceladas não contam).
         // Para mudar a regra, altere só este método.
+        //
+        // As inspeções finalizadas e as respostas "Não conforme" vêm do cache (3 min por padrão); os filtros
+        // de período e de setor são feitos em memória, então mexer nos filtros do painel não lê o Firestore.
         // ------------------------------------------------------------------
         public async Task<List<Reincidencia>> ListarReincidenciasAsync(DateTime? deUtc, DateTime? ateUtc, string? idSetor)
         {
-            Query consultaInspecoes = _db.Collection(Colecoes.Inspecoes)
-                .WhereEqualTo(nameof(InspecaoISP.Status), StatusInspecao.Finalizada);
-            if (!string.IsNullOrEmpty(idSetor))
-                consultaInspecoes = consultaInspecoes.WhereEqualTo(nameof(InspecaoISP.IdSetor), idSetor);
-
-            var inspecoesSnap = await consultaInspecoes.GetSnapshotAsync();
-            var inspecoes = inspecoesSnap.Documents
-                .Select(d => (Id: d.Id, Dados: d.ConvertTo<InspecaoISP>()))
+            var finalizadas = await _cache.ObterInspecoesFinalizadasAsync();
+            var inspecoes = finalizadas
+                .Where(i => !string.IsNullOrEmpty(i.Id))
+                .Where(i => string.IsNullOrEmpty(idSetor) || i.IdSetor == idSetor)
+                .Select(i => (Id: i.Id!, Dados: i))
                 .ToList();
 
             if (inspecoes.Count == 0) return new List<Reincidencia>();
@@ -100,14 +155,11 @@ namespace ProjetoISP.Baldan.Services
             var idsInspecoes = inspecoes.Select(i => i.Id).ToHashSet();
 
             // Só as respostas "Não conforme" interessam: a inspeção anterior é achada pela ordem das datas.
-            var naoConformesSnap = await _db.Collection(Colecoes.ResultadosInspecao)
-                .WhereEqualTo(nameof(ResultadoInspecao.RespostaColetada), RespostasPadrao.NaoConforme)
-                .GetSnapshotAsync();
+            var naoConformesLista = await _cache.ObterNaoConformesAsync();
 
             var naoConformes = new Dictionary<string, Dictionary<string, ResultadoInspecao>>();
-            foreach (var doc in naoConformesSnap.Documents)
+            foreach (var resultado in naoConformesLista)
             {
-                var resultado = doc.ConvertTo<ResultadoInspecao>();
                 if (!idsInspecoes.Contains(resultado.IdInspecao)) continue;
 
                 if (!naoConformes.TryGetValue(resultado.IdInspecao, out var porItem))

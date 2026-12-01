@@ -185,8 +185,8 @@ namespace ProjetoISP.Baldan.Controllers
         {
             if (string.IsNullOrEmpty(setor.IdUnidade)) return;
 
-            var snapshot = await _db.Collection(Colecoes.Unidades).Document(setor.IdUnidade).GetSnapshotAsync();
-            if (!snapshot.Exists)
+            var unidades = await _cache.ObterUnidadesAsync();
+            if (!unidades.Any(u => u.Id == setor.IdUnidade))
                 ModelState.AddModelError(nameof(SetorArea.IdUnidade), "Unidade inválida.");
         }
     }

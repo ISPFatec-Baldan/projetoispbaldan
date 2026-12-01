@@ -2,13 +2,18 @@
 
 @{
     ViewData["Title"] = "Novo setor";
+    Layout = "_LayoutISP";
 }
 
-<h1>Novo setor</h1>
+<div class="pagina-topo">
+    <div>
+        <h1 class="pagina-titulo">Novo setor</h1>
+        <p class="pagina-sub">Cadastre o setor e associe-o à unidade correspondente.</p>
+    </div>
+</div>
 
-<div class="row">
-    <div class="col-md-5">
-        <form asp-action="Create">
+<div class="painel formulario-cadastro">
+    <form asp-action="Create">
             <div asp-validation-summary="ModelOnly" class="text-danger"></div>
 
             <div class="mb-3">
@@ -30,11 +35,12 @@
                 <input asp-for="UrlFotoEquipe" class="form-control" placeholder="https://..." />
                 <span asp-validation-for="UrlFotoEquipe" class="text-danger"></span>
             </div>
-
+        <div class="d-flex flex-wrap gap-2 pt-2">
             <button type="submit" class="btn btn-primary">Salvar</button>
-            <a asp-action="Index" class="btn btn-secondary">Cancelar</a>
-        </form>
-    </div>
+            <a asp-action="Index" class="btn btn-outline-secondary">Cancelar</a>
+        </div>
+    </form>
+</div>
 </div>
 
 @section Scripts {

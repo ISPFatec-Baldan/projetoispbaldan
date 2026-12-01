@@ -13,10 +13,12 @@ namespace ProjetoISP.Baldan.Services
     public class RespostaService
     {
         private readonly FirestoreDb _db;
+        private readonly FirestoreCacheService _cache;
 
-        public RespostaService(FirestoreDb db)
+        public RespostaService(FirestoreDb db, FirestoreCacheService cache)
         {
             _db = db;
+            _cache = cache;
         }
 
         public async Task<ResultadoRegistro> RegistrarAsync(
@@ -38,26 +40,25 @@ namespace ProjetoISP.Baldan.Services
             if (inspecao.Status != StatusInspecao.EmAndamento)
                 return Erro("Só é possível responder inspeções em andamento.");
 
-            var itemSnap = await _db.Collection(Colecoes.ItensChecklist).Document(idItem).GetSnapshotAsync();
-            if (!itemSnap.Exists) return Erro("Pergunta não encontrada.");
-            var item = itemSnap.ConvertTo<ItemChecklist>();
+            // Pergunta e vínculos com checklists vêm do cache (catálogo): não custam leitura a cada resposta.
+            var item = (await _cache.ObterItensChecklistAsync()).FirstOrDefault(i => i.Id == idItem);
+            if (item == null) return Erro("Pergunta não encontrada.");
 
             // A pergunta precisa estar no checklist da inspeção na data em que a inspeção começou
             var inicio = inspecao.DataHoraInicio.ToDateTime();
-            var vinculos = await _db.Collection(Colecoes.ChecklistPerguntas)
-                .WhereEqualTo(nameof(ChecklistPergunta.IdItemChecklist), idItem)
-                .GetSnapshotAsync();
-
-            bool noChecklist = vinculos.Documents
-                .Select(d => d.ConvertTo<ChecklistPergunta>())
-                .Any(v => v.IdModeloChecklist == inspecao.IdModeloChecklist && VigenciaService.Vigente(v, inicio));
+            bool noChecklist = (await _cache.ObterChecklistPerguntasAsync())
+                .Any(v => v.IdItemChecklist == idItem
+                          && v.IdModeloChecklist == inspecao.IdModeloChecklist
+                          && VigenciaService.Vigente(v, inicio));
             if (!noChecklist) return Erro("Esta pergunta não faz parte do checklist desta inspeção.");
 
-            // Cada pergunta é respondida uma vez por inspeção
-            var respostas = await _db.Collection(Colecoes.ResultadosInspecao)
+            // Cada pergunta é respondida uma vez por inspeção (lê no máximo 1 documento: antes lia todas as respostas da inspeção)
+            var jaRespondida = await _db.Collection(Colecoes.ResultadosInspecao)
                 .WhereEqualTo(nameof(ResultadoInspecao.IdInspecao), idInspecao)
+                .WhereEqualTo(nameof(ResultadoInspecao.IdItemChecklist), idItem)
+                .Limit(1)
                 .GetSnapshotAsync();
-            if (respostas.Documents.Any(d => d.ConvertTo<ResultadoInspecao>().IdItemChecklist == idItem))
+            if (jaRespondida.Count > 0)
                 return Erro("Esta pergunta já foi respondida nesta inspeção.");
 
             // Não conformidade exige a foto, tirada na hora
@@ -89,6 +90,11 @@ namespace ProjetoISP.Baldan.Services
             };
 
             var documento = await _db.Collection(Colecoes.ResultadosInspecao).AddAsync(resultado);
+
+            // Descarta o que foi calculado com as respostas antigas (painel, não conformidades, resumo da inspeção)
+            _cache.Invalidar(Colecoes.ResultadosInspecao);
+            _cache.InvalidarResumoInspecao(idInspecao);
+
             return new ResultadoRegistro(true, null, documento.Id);
         }
     }

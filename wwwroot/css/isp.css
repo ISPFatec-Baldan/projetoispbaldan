@@ -910,3 +910,36 @@ a.kpi-destaque:hover {
 .perfil-menu { position:relative; }
 .perfil-popup { position:absolute; right:0; top:calc(100% + 10px); z-index:1000; min-width:190px; background:#fff; color:var(--cor-texto); border:1px solid var(--cor-borda); border-radius:var(--raio-pequeno); box-shadow:var(--sombra-forte); padding:14px; }
 .perfil-popup-nome { display:block; font-weight:600; margin-bottom:12px; overflow-wrap:anywhere; }
+
+
+/* ===== Formulários de cadastro ===== */
+.formulario-cadastro {
+    width: 100%;
+    max-width: 720px;
+    padding: 28px;
+}
+
+.formulario-cadastro form {
+    width: 100%;
+}
+
+.formulario-cadastro .form-control,
+.formulario-cadastro .form-select {
+    min-height: 42px;
+}
+
+.formulario-cadastro .text-danger {
+    display: block;
+    margin-top: 4px;
+    font-size: .82rem;
+}
+
+@media (max-width: 576px) {
+    .formulario-cadastro {
+        padding: 20px 16px;
+    }
+}
+
+
+/* Marca anexada usada ao lado de Baldan | ISP */
+.isp-logo-icone { display:block; width:34px; height:31px; object-fit:contain; flex:0 0 auto; }
