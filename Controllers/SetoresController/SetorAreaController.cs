@@ -1,9 +1,10 @@
-﻿using Google.Cloud.Firestore;
+using Google.Cloud.Firestore;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using ProjetoISP.Baldan.Models.Acesso;
 using ProjetoISP.Baldan.Models.Inspecoes;
 using ProjetoISP.Baldan.Models.Setores;
+using ProjetoISP.Baldan.Services;
 
 namespace ProjetoISP.Baldan.Controllers
 {
@@ -21,13 +22,18 @@ namespace ProjetoISP.Baldan.Controllers
         // GET: SetorArea
         public async Task<IActionResult> Index()
         {
-            var snapshot = await Colecao.GetSnapshotAsync();
-            var setores = snapshot.Documents
-                .Select(d => d.ConvertTo<SetorArea>())
-                .OrderBy(s => s.Nome)
-                .ToList();
+            var (setores, nomesUnidades) = await FirestoreCotaHelper.ExecutarOuPadraoAsync(async () =>
+            {
+                var snapshot = await Colecao.GetSnapshotAsync();
+                var lista = snapshot.Documents
+                    .Select(d => d.ConvertTo<SetorArea>())
+                    .OrderBy(s => s.Nome)
+                    .ToList();
+                var nomes = await NomesUnidadesAsync();
+                return (lista, nomes);
+            }, (new List<SetorArea>(), new Dictionary<string, string>()), HttpContext);
 
-            ViewBag.NomesUnidades = await NomesUnidadesAsync();
+            ViewBag.NomesUnidades = nomesUnidades;
             return View(setores);
         }
 
@@ -44,7 +50,8 @@ namespace ProjetoISP.Baldan.Controllers
         // GET: SetorArea/Create
         public async Task<IActionResult> Create()
         {
-            await CarregarUnidadesAsync();
+            if (!await FirestoreCotaHelper.ExecutarOuIgnorarAsync(() => CarregarUnidadesAsync(), HttpContext))
+                ViewBag.Unidades = new SelectList(Enumerable.Empty<SelectListItem>());
             return View();
         }
 

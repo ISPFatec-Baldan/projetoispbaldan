@@ -1,4 +1,4 @@
-﻿using Google.Cloud.Firestore;
+using Google.Cloud.Firestore;
 using Microsoft.AspNetCore.Mvc;
 using ProjetoISP.Baldan.Models.Checklist;
 using ProjetoISP.Baldan.Models.Inspecoes;
@@ -40,127 +40,142 @@ namespace ProjetoISP.Baldan.Controllers
         {
             ordem = ordem != null && Ordens.Contains(ordem) ? ordem : "recentes";
             situacao = situacao != null && Situacoes.Contains(situacao) ? situacao : "ativas";
-            var agora = DateTime.UtcNow;
 
-            var itens = (await Colecao.GetSnapshotAsync()).Documents
-                .Select(d => d.ConvertTo<ItemChecklist>())
-                .ToList();
-
-            var topicos = await CarregarTopicosAsync();
-            var nomesTopicos = topicos.ToDictionary(t => t.Id!, t => t.Nome);
-
-            // Checklists e a situação de cada um
-            var modelos = await _checklists.ListarAsync();
-            var situacoes = modelos.ToDictionary(m => m.Id, m => SituacaoChecklist.De(m.Dados, agora));
-            var rotulos = modelos.ToDictionary(m => m.Id, m => $"{m.Dados.Nome} v{m.Dados.Versao}");
-
-            // Vínculos ainda não encerrados (vigentes, saindo ou entrando)
-            var vinculosAbertos = (await Vinculos.GetSnapshotAsync()).Documents
-                .Select(d => d.ConvertTo<ChecklistPergunta>())
-                .Where(v => v.VigenteAte == null || v.VigenteAte.Value.ToDateTime() > agora)
-                .Where(v => !string.IsNullOrWhiteSpace(v.IdModeloChecklist))
-                .Where(v => rotulos.ContainsKey(v.IdModeloChecklist))
-                .ToList();
-
-            var vinculosPorItem = vinculosAbertos
-                .GroupBy(v => v.IdItemChecklist)
-                .ToDictionary(
-                    g => g.Key,
-                    g => g.Select(v => ParaVinculo(v, rotulos[v.IdModeloChecklist], agora))
-                          .OrderBy(v => v.NomeChecklist)
-                          .ToList());
-
-            var itensAtivos = itens.Where(i => i.Ativo).Select(i => i.Id!).ToHashSet();
-            var perguntasPorChecklist = vinculosAbertos
-                .Where(v => itensAtivos.Contains(v.IdItemChecklist))
-                .GroupBy(v => v.IdModeloChecklist)
-                .ToDictionary(g => g.Key, g => g.Select(v => v.IdItemChecklist).Distinct().Count());
-
-            var cartoes = modelos
-                .Select(m => new ChecklistCartao(
-                    m.Id, m.Dados.Nome, m.Dados.Versao, situacoes[m.Id],
-                    perguntasPorChecklist.TryGetValue(m.Id, out var total) ? total : 0,
-                    m.Dados.AtivoDesde?.ToDateTime().ToLocalTime(),
-                    m.Dados.AtivoAte?.ToDateTime().ToLocalTime()))
-                .OrderBy(c => OrdemDaSituacao(c.Situacao))
-                .ThenBy(c => c.Nome)
-                .ThenByDescending(c => c.Versao)
-                .ToList();
-
-            // Checklist em exibição: o escolhido; senão o ativo (ou o agendado, ou o primeiro). "todas" = banco.
-            string selecionado;
-            if (idChecklist == "todas") selecionado = string.Empty;
-            else if (!string.IsNullOrEmpty(idChecklist) && situacoes.ContainsKey(idChecklist)) selecionado = idChecklist;
-            else selecionado = cartoes.FirstOrDefault()?.Id ?? string.Empty;
-
-            var uso = await _recorrencia.AnalisarPerguntasAsync(itens.Select(i => i.Id!));
-
-            var linhas = itens.Select(i =>
+            var vazio = new PerguntasViewModel
             {
-                var vinculos = vinculosPorItem.TryGetValue(i.Id!, out var lista) ? lista : new List<VinculoPergunta>();
-                var u = uso[i.Id!];
-
-                // "Em uso": já respondida, ou já valendo em um checklist ativo/encerrado
-                bool emUso = u.TotalRespostas > 0 || vinculos.Any(v =>
-                    v.Situacao != "entrando"
-                    && situacoes.TryGetValue(v.IdChecklist, out var s)
-                    && (s == SituacaoChecklist.Ativo || s == SituacaoChecklist.Encerrado));
-
-                var topico = nomesTopicos.TryGetValue(i.IdTopico ?? "", out var nome) ? nome : "Sem tópico";
-                return new PerguntaItem(i, topico, vinculos, u.TotalRespostas, u.AvisoNaoAplicavel, emUso);
-            }).ToList();
-
-            IEnumerable<PerguntaItem> filtradas = linhas;
-
-            if (selecionado != string.Empty)
-                filtradas = filtradas.Where(l => l.Vinculos.Any(v => v.IdChecklist == selecionado));
-            if (!string.IsNullOrEmpty(idTopico))
-                filtradas = filtradas.Where(l => l.Item.IdTopico == idTopico);
-
-            filtradas = situacao switch
-            {
-                "desativadas" => filtradas.Where(l => !l.Item.Ativo),
-                "aviso" => filtradas.Where(l => l.Item.Ativo && l.AvisoNaoAplicavel),
-                "semchecklist" => filtradas.Where(l => l.Item.Ativo && l.Vinculos.Count == 0),
-                _ => filtradas.Where(l => l.Item.Ativo)
-            };
-
-            filtradas = ordem switch
-            {
-                "antigas" => filtradas.OrderBy(l => l.Item.DataCriacao.ToDateTime()),
-                "alfabetica" => filtradas.OrderBy(l => l.Item.DescricaoPergunta),
-                _ => filtradas.OrderByDescending(l => l.Item.DataCriacao.ToDateTime())
-            };
-
-            // Com um checklist escolhido, a lista já vem agrupada por tópico (Checklist > Tópico > Perguntas)
-            var agrupado = agrupar == "nao" ? null : (agrupar == "topico" || selecionado != string.Empty ? "topico" : null);
-
-            return View(new PerguntasViewModel
-            {
-                Perguntas = filtradas.ToList(),
-                Topicos = topicos,
-                Checklists = modelos
-                    .Where(m => SituacaoChecklist.Editavel(situacoes[m.Id]))
-                    .OrderBy(m => OrdemDaSituacao(situacoes[m.Id]))
-                    .ThenBy(m => m.Dados.Nome)
-                    .Select(m => new ChecklistOpcao(m.Id, rotulos[m.Id], situacoes[m.Id]))
-                    .ToList(),
-                ChecklistCartoes = cartoes,
-                IdChecklistSelecionado = selecionado,
-                TotalBanco = itens.Count(i => i.Ativo),
                 Ordem = ordem,
                 Situacao = situacao,
                 IdTopico = idTopico,
-                Agrupar = agrupado,
-                ContagemPorTopico = itens
-                    .Where(i => i.Ativo && !string.IsNullOrEmpty(i.IdTopico))
-                    .GroupBy(i => i.IdTopico!)
-                    .ToDictionary(g => g.Key, g => g.Count()),
-                TotalAtivas = itens.Count(i => i.Ativo),
-                TotalDesativadas = itens.Count(i => !i.Ativo),
                 UltimosChecklists = _recorrencia.UltimosChecklists,
                 TextoVigencia = _vigencia.TextoVigencia()
-            });
+            };
+
+            var vm = await FirestoreCotaHelper.ExecutarOuPadraoAsync(async () =>
+            {
+                var agora = DateTime.UtcNow;
+
+                var itens = (await Colecao.GetSnapshotAsync()).Documents
+                    .Select(d => d.ConvertTo<ItemChecklist>())
+                    .ToList();
+
+                var topicos = await CarregarTopicosAsync();
+                var nomesTopicos = topicos.ToDictionary(t => t.Id!, t => t.Nome);
+
+                // Checklists e a situação de cada um
+                var modelos = await _checklists.ListarAsync();
+                var situacoes = modelos.ToDictionary(m => m.Id, m => SituacaoChecklist.De(m.Dados, agora));
+                var rotulos = modelos.ToDictionary(m => m.Id, m => $"{m.Dados.Nome} v{m.Dados.Versao}");
+
+                // Vínculos ainda não encerrados (vigentes, saindo ou entrando)
+                var vinculosAbertos = (await Vinculos.GetSnapshotAsync()).Documents
+                    .Select(d => d.ConvertTo<ChecklistPergunta>())
+                    .Where(v => v.VigenteAte == null || v.VigenteAte.Value.ToDateTime() > agora)
+                    .Where(v => !string.IsNullOrWhiteSpace(v.IdModeloChecklist))
+                    .Where(v => rotulos.ContainsKey(v.IdModeloChecklist))
+                    .ToList();
+
+                var vinculosPorItem = vinculosAbertos
+                    .GroupBy(v => v.IdItemChecklist)
+                    .ToDictionary(
+                        g => g.Key,
+                        g => g.Select(v => ParaVinculo(v, rotulos[v.IdModeloChecklist], agora))
+                              .OrderBy(v => v.NomeChecklist)
+                              .ToList());
+
+                var itensAtivos = itens.Where(i => i.Ativo).Select(i => i.Id!).ToHashSet();
+                var perguntasPorChecklist = vinculosAbertos
+                    .Where(v => itensAtivos.Contains(v.IdItemChecklist))
+                    .GroupBy(v => v.IdModeloChecklist)
+                    .ToDictionary(g => g.Key, g => g.Select(v => v.IdItemChecklist).Distinct().Count());
+
+                var cartoes = modelos
+                    .Select(m => new ChecklistCartao(
+                        m.Id, m.Dados.Nome, m.Dados.Versao, situacoes[m.Id],
+                        perguntasPorChecklist.TryGetValue(m.Id, out var total) ? total : 0,
+                        m.Dados.AtivoDesde?.ToDateTime().ToLocalTime(),
+                        m.Dados.AtivoAte?.ToDateTime().ToLocalTime()))
+                    .OrderBy(c => OrdemDaSituacao(c.Situacao))
+                    .ThenBy(c => c.Nome)
+                    .ThenByDescending(c => c.Versao)
+                    .ToList();
+
+                // Checklist em exibição: o escolhido; senão o ativo (ou o agendado, ou o primeiro). "todas" = banco.
+                string selecionado;
+                if (idChecklist == "todas") selecionado = string.Empty;
+                else if (!string.IsNullOrEmpty(idChecklist) && situacoes.ContainsKey(idChecklist)) selecionado = idChecklist;
+                else selecionado = cartoes.FirstOrDefault()?.Id ?? string.Empty;
+
+                var uso = await _recorrencia.AnalisarPerguntasAsync(itens.Select(i => i.Id!));
+
+                var linhas = itens.Select(i =>
+                {
+                    var vinculos = vinculosPorItem.TryGetValue(i.Id!, out var lista) ? lista : new List<VinculoPergunta>();
+                    var u = uso[i.Id!];
+
+                    // "Em uso": já respondida, ou já valendo em um checklist ativo/encerrado
+                    bool emUso = u.TotalRespostas > 0 || vinculos.Any(v =>
+                        v.Situacao != "entrando"
+                        && situacoes.TryGetValue(v.IdChecklist, out var s)
+                        && (s == SituacaoChecklist.Ativo || s == SituacaoChecklist.Encerrado));
+
+                    var topico = nomesTopicos.TryGetValue(i.IdTopico ?? "", out var nome) ? nome : "Sem tópico";
+                    return new PerguntaItem(i, topico, vinculos, u.TotalRespostas, u.AvisoNaoAplicavel, emUso);
+                }).ToList();
+
+                IEnumerable<PerguntaItem> filtradas = linhas;
+
+                if (selecionado != string.Empty)
+                    filtradas = filtradas.Where(l => l.Vinculos.Any(v => v.IdChecklist == selecionado));
+                if (!string.IsNullOrEmpty(idTopico))
+                    filtradas = filtradas.Where(l => l.Item.IdTopico == idTopico);
+
+                filtradas = situacao switch
+                {
+                    "desativadas" => filtradas.Where(l => !l.Item.Ativo),
+                    "aviso" => filtradas.Where(l => l.Item.Ativo && l.AvisoNaoAplicavel),
+                    "semchecklist" => filtradas.Where(l => l.Item.Ativo && l.Vinculos.Count == 0),
+                    _ => filtradas.Where(l => l.Item.Ativo)
+                };
+
+                filtradas = ordem switch
+                {
+                    "antigas" => filtradas.OrderBy(l => l.Item.DataCriacao.ToDateTime()),
+                    "alfabetica" => filtradas.OrderBy(l => l.Item.DescricaoPergunta),
+                    _ => filtradas.OrderByDescending(l => l.Item.DataCriacao.ToDateTime())
+                };
+
+                // Com um checklist escolhido, a lista já vem agrupada por tópico (Checklist > Tópico > Perguntas)
+                var agrupado = agrupar == "nao" ? null : (agrupar == "topico" || selecionado != string.Empty ? "topico" : null);
+
+                return new PerguntasViewModel
+                {
+                    Perguntas = filtradas.ToList(),
+                    Topicos = topicos,
+                    Checklists = modelos
+                        .Where(m => SituacaoChecklist.Editavel(situacoes[m.Id]))
+                        .OrderBy(m => OrdemDaSituacao(situacoes[m.Id]))
+                        .ThenBy(m => m.Dados.Nome)
+                        .Select(m => new ChecklistOpcao(m.Id, rotulos[m.Id], situacoes[m.Id]))
+                        .ToList(),
+                    ChecklistCartoes = cartoes,
+                    IdChecklistSelecionado = selecionado,
+                    TotalBanco = itens.Count(i => i.Ativo),
+                    Ordem = ordem,
+                    Situacao = situacao,
+                    IdTopico = idTopico,
+                    Agrupar = agrupado,
+                    ContagemPorTopico = itens
+                        .Where(i => i.Ativo && !string.IsNullOrEmpty(i.IdTopico))
+                        .GroupBy(i => i.IdTopico!)
+                        .ToDictionary(g => g.Key, g => g.Count()),
+                    TotalAtivas = itens.Count(i => i.Ativo),
+                    TotalDesativadas = itens.Count(i => !i.Ativo),
+                    UltimosChecklists = _recorrencia.UltimosChecklists,
+                    TextoVigencia = _vigencia.TextoVigencia()
+                };
+            }, vazio, HttpContext);
+
+            return View(vm);
         }
 
         // POST: Perguntas/Cadastrar

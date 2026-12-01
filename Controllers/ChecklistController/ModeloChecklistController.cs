@@ -1,4 +1,4 @@
-﻿using Google.Cloud.Firestore;
+using Google.Cloud.Firestore;
 using Microsoft.AspNetCore.Mvc;
 using ProjetoISP.Baldan.Models.Checklist;
 using ProjetoISP.Baldan.Models.Inspecoes;
@@ -28,33 +28,36 @@ namespace ProjetoISP.Baldan.Controllers
         // GET: ModeloChecklist
         public async Task<IActionResult> Index()
         {
-            var agora = DateTime.UtcNow;
-            var lista = await _checklists.ListarAsync();
+            var cartoes = await FirestoreCotaHelper.ExecutarOuPadraoAsync(async () =>
+            {
+                var agora = DateTime.UtcNow;
+                var lista = await _checklists.ListarAsync();
 
-            // Perguntas de cada checklist: vínculos ainda não encerrados, de perguntas ativas
-            var itensAtivos = (await _db.Collection(Colecoes.ItensChecklist).GetSnapshotAsync()).Documents
-                .Where(d => d.ConvertTo<ItemChecklist>().Ativo)
-                .Select(d => d.Id)
-                .ToHashSet();
+                // Perguntas de cada checklist: vínculos ainda não encerrados, de perguntas ativas
+                var itensAtivos = (await _db.Collection(Colecoes.ItensChecklist).GetSnapshotAsync()).Documents
+                    .Where(d => d.ConvertTo<ItemChecklist>().Ativo)
+                    .Select(d => d.Id)
+                    .ToHashSet();
 
-            var contagem = (await _db.Collection(Colecoes.ChecklistPerguntas).GetSnapshotAsync()).Documents
-                .Select(d => d.ConvertTo<ChecklistPergunta>())
-                .Where(v => v.VigenteAte == null || v.VigenteAte.Value.ToDateTime() > agora)
-                .Where(v => itensAtivos.Contains(v.IdItemChecklist))
-                .GroupBy(v => v.IdModeloChecklist)
-                .ToDictionary(g => g.Key, g => g.Select(v => v.IdItemChecklist).Distinct().Count());
+                var contagem = (await _db.Collection(Colecoes.ChecklistPerguntas).GetSnapshotAsync()).Documents
+                    .Select(d => d.ConvertTo<ChecklistPergunta>())
+                    .Where(v => v.VigenteAte == null || v.VigenteAte.Value.ToDateTime() > agora)
+                    .Where(v => itensAtivos.Contains(v.IdItemChecklist))
+                    .GroupBy(v => v.IdModeloChecklist)
+                    .ToDictionary(g => g.Key, g => g.Select(v => v.IdItemChecklist).Distinct().Count());
 
-            var cartoes = lista
-                .Select(c => new ChecklistCartao(
-                    c.Id, c.Dados.Nome, c.Dados.Versao,
-                    SituacaoChecklist.De(c.Dados, agora),
-                    contagem.TryGetValue(c.Id, out var total) ? total : 0,
-                    c.Dados.AtivoDesde?.ToDateTime().ToLocalTime(),
-                    c.Dados.AtivoAte?.ToDateTime().ToLocalTime()))
-                .OrderBy(c => OrdemDaSituacao(c.Situacao))
-                .ThenBy(c => c.Nome)
-                .ThenByDescending(c => c.Versao)
-                .ToList();
+                return lista
+                    .Select(c => new ChecklistCartao(
+                        c.Id, c.Dados.Nome, c.Dados.Versao,
+                        SituacaoChecklist.De(c.Dados, agora),
+                        contagem.TryGetValue(c.Id, out var total) ? total : 0,
+                        c.Dados.AtivoDesde?.ToDateTime().ToLocalTime(),
+                        c.Dados.AtivoAte?.ToDateTime().ToLocalTime()))
+                    .OrderBy(c => OrdemDaSituacao(c.Situacao))
+                    .ThenBy(c => c.Nome)
+                    .ThenByDescending(c => c.Versao)
+                    .ToList();
+            }, new List<ChecklistCartao>(), HttpContext);
 
             ViewBag.TextoVigencia = _vigencia.TextoVigencia();
             return View(cartoes);

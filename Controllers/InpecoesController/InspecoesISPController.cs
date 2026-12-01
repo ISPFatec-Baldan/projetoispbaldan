@@ -1,4 +1,4 @@
-﻿using Google.Cloud.Firestore;
+using Google.Cloud.Firestore;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using ProjetoISP.Baldan.Models;
@@ -40,101 +40,114 @@ namespace ProjetoISP.Baldan.Controllers
         {
             periodo = periodo != null && Periodos.Contains(periodo) ? periodo : "semana";
 
-            Query consulta = Colecao;
-            var agoraLocal = DateTime.Now;
-            DateTime? de = periodo switch
+            var vazio = new InspecoesIndexViewModel
             {
-                "semana" => ParaUtc(VigenciaService.InicioDaSemanaLocal(agoraLocal)),
-                "mes" => ParaUtc(new DateTime(agoraLocal.Year, agoraLocal.Month, 1)),
-                _ => null
-            };
-            if (de != null)
-                consulta = consulta.WhereGreaterThanOrEqualTo(nameof(InspecaoISP.DataHoraInicio), Timestamp.FromDateTime(de.Value));
-
-            var inspecoes = (await consulta.GetSnapshotAsync()).Documents
-                .Select(d => (Id: d.Id, Dados: d.ConvertTo<InspecaoISP>()))
-                .Where(i => string.IsNullOrEmpty(idSetor) || i.Dados.IdSetor == idSetor)
-                .Where(i => string.IsNullOrEmpty(status) || i.Dados.Status == status)
-                .OrderByDescending(i => i.Dados.DataHoraInicio.ToDateTime())
-                .Take(200)
-                .ToList();
-
-            var setores = await NomesAsync<SetorArea>(Colecoes.Setores, s => s.Nome);
-            var usuarios = await NomesAsync<Usuario>(Colecoes.Usuarios, u => u.Nome);
-            var checklists = (await _checklists.ListarAsync()).ToDictionary(c => c.Id, c => $"{c.Dados.Nome} v{c.Dados.Versao}");
-
-            // Respostas das inspeções listadas (em blocos de 10)
-            var respostasPorInspecao = new Dictionary<string, List<ResultadoInspecao>>();
-            foreach (var bloco in inspecoes.Select(i => i.Id).Chunk(10))
-            {
-                var snap = await _db.Collection(Colecoes.ResultadosInspecao)
-                    .WhereIn(nameof(ResultadoInspecao.IdInspecao), bloco)
-                    .GetSnapshotAsync();
-
-                foreach (var doc in snap.Documents)
-                {
-                    var r = doc.ConvertTo<ResultadoInspecao>();
-                    if (!respostasPorInspecao.TryGetValue(r.IdInspecao, out var lista))
-                        respostasPorInspecao[r.IdInspecao] = lista = new List<ResultadoInspecao>();
-                    lista.Add(r);
-                }
-            }
-
-            // Total de perguntas de cada inspeção: as do checklist na data em que ela começou
-            var vinculosPorChecklist = new Dictionary<string, List<ChecklistPergunta>>();
-            foreach (var bloco in inspecoes.Select(i => i.Dados.IdModeloChecklist).Distinct().Chunk(10))
-            {
-                var snap = await _db.Collection(Colecoes.ChecklistPerguntas)
-                    .WhereIn(nameof(ChecklistPergunta.IdModeloChecklist), bloco)
-                    .GetSnapshotAsync();
-
-                foreach (var doc in snap.Documents)
-                {
-                    var v = doc.ConvertTo<ChecklistPergunta>();
-                    if (!vinculosPorChecklist.TryGetValue(v.IdModeloChecklist, out var lista))
-                        vinculosPorChecklist[v.IdModeloChecklist] = lista = new List<ChecklistPergunta>();
-                    lista.Add(v);
-                }
-            }
-
-            var linhas = new List<InspecaoLinha>();
-            foreach (var (id, dados) in inspecoes)
-            {
-                var respostas = respostasPorInspecao.TryGetValue(id, out var r) ? r : new List<ResultadoInspecao>();
-                var inicio = dados.DataHoraInicio.ToDateTime();
-
-                int total = vinculosPorChecklist.TryGetValue(dados.IdModeloChecklist, out var vinculos)
-                    ? vinculos.Where(v => VigenciaService.Vigente(v, inicio)).Select(v => v.IdItemChecklist).Distinct().Count()
-                    : 0;
-
-                int conformes = respostas.Count(x => x.RespostaColetada == RespostasPadrao.Conforme);
-                int naoConformes = respostas.Count(x => x.RespostaColetada == RespostasPadrao.NaoConforme);
-                decimal? taxa = conformes + naoConformes == 0
-                    ? null
-                    : Math.Round(conformes * 100m / (conformes + naoConformes), 1);
-
-                if (ncs && naoConformes == 0) continue;
-
-                linhas.Add(new InspecaoLinha(
-                    id, inicio.ToLocalTime(),
-                    setores.TryGetValue(dados.IdSetor ?? "", out var setor) ? setor : "—",
-                    usuarios.TryGetValue(dados.IdInspetorUsuario ?? "", out var inspetor) ? inspetor : "—",
-                    checklists.TryGetValue(dados.IdModeloChecklist ?? "", out var checklist) ? checklist : "—",
-                    dados.Status, total, respostas.Count, conformes, naoConformes, taxa));
-            }
-
-            var ativo = await _checklists.ObterAtivoAsync();
-
-            return View(new InspecoesIndexViewModel
-            {
-                Inspecoes = linhas,
-                Setores = setores.OrderBy(s => s.Value).Select(s => new SetorOpcao(s.Key, s.Value)).ToList(),
                 Periodo = periodo,
                 IdSetor = idSetor,
                 Status = status,
-                ApenasNaoConformes = ncs,
-                ChecklistAtivo = ativo == null ? null : $"{ativo.Value.Dados.Nome} v{ativo.Value.Dados.Versao}"
-            });
+                ApenasNaoConformes = ncs
+            };
+
+            var vm = await FirestoreCotaHelper.ExecutarOuPadraoAsync(async () =>
+            {
+                Query consulta = Colecao;
+                var agoraLocal = DateTime.Now;
+                DateTime? de = periodo switch
+                {
+                    "semana" => ParaUtc(VigenciaService.InicioDaSemanaLocal(agoraLocal)),
+                    "mes" => ParaUtc(new DateTime(agoraLocal.Year, agoraLocal.Month, 1)),
+                    _ => null
+                };
+                if (de != null)
+                    consulta = consulta.WhereGreaterThanOrEqualTo(nameof(InspecaoISP.DataHoraInicio), Timestamp.FromDateTime(de.Value));
+
+                var inspecoes = (await consulta.GetSnapshotAsync()).Documents
+                    .Select(d => (Id: d.Id, Dados: d.ConvertTo<InspecaoISP>()))
+                    .Where(i => string.IsNullOrEmpty(idSetor) || i.Dados.IdSetor == idSetor)
+                    .Where(i => string.IsNullOrEmpty(status) || i.Dados.Status == status)
+                    .OrderByDescending(i => i.Dados.DataHoraInicio.ToDateTime())
+                    .Take(200)
+                    .ToList();
+
+                var setores = await NomesAsync<SetorArea>(Colecoes.Setores, s => s.Nome);
+                var usuarios = await NomesAsync<Usuario>(Colecoes.Usuarios, u => u.Nome);
+                var checklists = (await _checklists.ListarAsync()).ToDictionary(c => c.Id, c => $"{c.Dados.Nome} v{c.Dados.Versao}");
+
+                // Respostas das inspeções listadas (em blocos de 10)
+                var respostasPorInspecao = new Dictionary<string, List<ResultadoInspecao>>();
+                foreach (var bloco in inspecoes.Select(i => i.Id).Chunk(10))
+                {
+                    var snap = await _db.Collection(Colecoes.ResultadosInspecao)
+                        .WhereIn(nameof(ResultadoInspecao.IdInspecao), bloco)
+                        .GetSnapshotAsync();
+
+                    foreach (var doc in snap.Documents)
+                    {
+                        var r = doc.ConvertTo<ResultadoInspecao>();
+                        if (!respostasPorInspecao.TryGetValue(r.IdInspecao, out var lista))
+                            respostasPorInspecao[r.IdInspecao] = lista = new List<ResultadoInspecao>();
+                        lista.Add(r);
+                    }
+                }
+
+                // Total de perguntas de cada inspeção: as do checklist na data em que ela começou
+                var vinculosPorChecklist = new Dictionary<string, List<ChecklistPergunta>>();
+                foreach (var bloco in inspecoes.Select(i => i.Dados.IdModeloChecklist).Distinct().Chunk(10))
+                {
+                    var snap = await _db.Collection(Colecoes.ChecklistPerguntas)
+                        .WhereIn(nameof(ChecklistPergunta.IdModeloChecklist), bloco)
+                        .GetSnapshotAsync();
+
+                    foreach (var doc in snap.Documents)
+                    {
+                        var v = doc.ConvertTo<ChecklistPergunta>();
+                        if (!vinculosPorChecklist.TryGetValue(v.IdModeloChecklist, out var lista))
+                            vinculosPorChecklist[v.IdModeloChecklist] = lista = new List<ChecklistPergunta>();
+                        lista.Add(v);
+                    }
+                }
+
+                var linhas = new List<InspecaoLinha>();
+                foreach (var (id, dados) in inspecoes)
+                {
+                    var respostas = respostasPorInspecao.TryGetValue(id, out var r) ? r : new List<ResultadoInspecao>();
+                    var inicio = dados.DataHoraInicio.ToDateTime();
+
+                    int total = vinculosPorChecklist.TryGetValue(dados.IdModeloChecklist, out var vinculos)
+                        ? vinculos.Where(v => VigenciaService.Vigente(v, inicio)).Select(v => v.IdItemChecklist).Distinct().Count()
+                        : 0;
+
+                    int conformes = respostas.Count(x => x.RespostaColetada == RespostasPadrao.Conforme);
+                    int naoConformes = respostas.Count(x => x.RespostaColetada == RespostasPadrao.NaoConforme);
+                    decimal? taxa = conformes + naoConformes == 0
+                        ? null
+                        : Math.Round(conformes * 100m / (conformes + naoConformes), 1);
+
+                    if (ncs && naoConformes == 0) continue;
+
+                    linhas.Add(new InspecaoLinha(
+                        id, inicio.ToLocalTime(),
+                        setores.TryGetValue(dados.IdSetor ?? "", out var setor) ? setor : "—",
+                        usuarios.TryGetValue(dados.IdInspetorUsuario ?? "", out var inspetor) ? inspetor : "—",
+                        checklists.TryGetValue(dados.IdModeloChecklist ?? "", out var checklist) ? checklist : "—",
+                        dados.Status, total, respostas.Count, conformes, naoConformes, taxa));
+                }
+
+                var ativo = await _checklists.ObterAtivoAsync();
+
+                return new InspecoesIndexViewModel
+                {
+                    Inspecoes = linhas,
+                    Setores = setores.OrderBy(s => s.Value).Select(s => new SetorOpcao(s.Key, s.Value)).ToList(),
+                    Periodo = periodo,
+                    IdSetor = idSetor,
+                    Status = status,
+                    ApenasNaoConformes = ncs,
+                    ChecklistAtivo = ativo == null ? null : $"{ativo.Value.Dados.Nome} v{ativo.Value.Dados.Versao}"
+                };
+            }, vazio, HttpContext);
+
+            return View(vm);
         }
 
         // ------------------------------------------------------------------

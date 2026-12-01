@@ -1,4 +1,4 @@
-﻿@{
+@{
     var controlador = ViewContext.RouteData.Values["controller"]?.ToString() ?? "";
     string Ativo(params string[] nomes) =>
         nomes.Contains(controlador, StringComparer.OrdinalIgnoreCase) ? "ativo" : "";
@@ -127,6 +127,19 @@
             </header>
 
             <main role="main" class="isp-conteudo">
+                @{
+                    var avisoCota = TempData[ProjetoISP.Baldan.Services.FirestoreCotaHelper.ChaveTempData] as string
+                        ?? (Context.Items[ProjetoISP.Baldan.Services.FirestoreCotaHelper.ChaveHttpContext] is true
+                            ? ProjetoISP.Baldan.Services.FirestoreCotaHelper.MensagemPadrao
+                            : null);
+                }
+                @if (!string.IsNullOrEmpty(avisoCota))
+                {
+                    <div class="alert alert-warning alert-dismissible fade show" role="alert">
+                        @avisoCota
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Fechar"></button>
+                    </div>
+                }
                 @RenderBody()
             </main>
 

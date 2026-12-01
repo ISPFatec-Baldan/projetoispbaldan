@@ -1,6 +1,7 @@
-﻿using Google.Cloud.Firestore;
+using Google.Cloud.Firestore;
 using Microsoft.AspNetCore.Mvc;
 using ProjetoISP.Baldan.Models.PlanosAcao;
+using ProjetoISP.Baldan.Services;
 
 namespace ProjetoISP.Baldan.Controllers
 {
@@ -22,18 +23,24 @@ namespace ProjetoISP.Baldan.Controllers
         // GET: HistoricoPrazo5W2H  (opcional: ?idPlanoAcao=abc123 para ver o histórico de um plano)
         public async Task<IActionResult> Index(string? idPlanoAcao)
         {
-            Query consulta = Colecao;
-            if (!string.IsNullOrEmpty(idPlanoAcao))
-                consulta = consulta.WhereEqualTo(nameof(HistoricoPrazo5W2H.IdPlanoAcao), idPlanoAcao);
+            var (historicos, descricoesPlanos) = await FirestoreCotaHelper.ExecutarOuPadraoAsync(async () =>
+            {
+                Query consulta = Colecao;
+                if (!string.IsNullOrEmpty(idPlanoAcao))
+                    consulta = consulta.WhereEqualTo(nameof(HistoricoPrazo5W2H.IdPlanoAcao), idPlanoAcao);
 
-            var snapshot = await consulta.GetSnapshotAsync();
-            var historicos = snapshot.Documents
-                .Select(d => d.ConvertTo<HistoricoPrazo5W2H>())
-                .OrderByDescending(h => h.DataAlteracao.ToDateTime())
-                .ToList();
+                var snapshot = await consulta.GetSnapshotAsync();
+                var lista = snapshot.Documents
+                    .Select(d => d.ConvertTo<HistoricoPrazo5W2H>())
+                    .OrderByDescending(h => h.DataAlteracao.ToDateTime())
+                    .ToList();
+
+                var descricoes = await DescricoesPlanosAsync();
+                return (lista, descricoes);
+            }, (new List<HistoricoPrazo5W2H>(), new Dictionary<string, string>()), HttpContext);
 
             ViewBag.IdPlanoAcao = idPlanoAcao;
-            ViewBag.DescricoesPlanos = await DescricoesPlanosAsync();
+            ViewBag.DescricoesPlanos = descricoesPlanos;
             return View(historicos);
         }
 

@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using Google.Cloud.Firestore;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
@@ -6,6 +6,7 @@ using ProjetoISP.Baldan.Models.Acesso;
 using ProjetoISP.Baldan.Models.Inspecoes;
 using ProjetoISP.Baldan.Models.PlanosAcao;
 using ProjetoISP.Baldan.Models.Setores;
+using ProjetoISP.Baldan.Services;
 
 namespace ProjetoISP.Baldan.Controllers
 {
@@ -33,57 +34,69 @@ namespace ProjetoISP.Baldan.Controllers
             situacao = situacao != null && StatusPlano.PorSituacao.ContainsKey(situacao) ? situacao : "pendentes";
             busca = busca?.Trim();
 
-            var planos = (await Colecao.GetSnapshotAsync()).Documents
-                .Select(d => d.ConvertTo<PlanoAcao5W2H>())
-                .ToList();
-
-            var setoresPorPlano = await SetoresPorPlanoAsync(planos);
-            var usuarios = await NomesUsuariosAsync();
-            var hoje = DateTime.Today;
-
-            var contagens = StatusPlano.PorSituacao.ToDictionary(
-                p => p.Key, p => planos.Count(x => x.Status == p.Value));
-
-            var statusDaAba = StatusPlano.PorSituacao[situacao];
-            var cartoes = planos
-                .Where(p => p.Status == statusDaAba)
-                .Select(p => new CartaoPlano(
-                    p,
-                    setoresPorPlano.TryGetValue(p.Id!, out var setor) ? setor : "—",
-                    usuarios.TryGetValue(p.IdResponsavelUsuario ?? "", out var resp) ? resp : "—",
-                    p.Status != StatusPlano.Concluido && p.Prazo.ToDateTime().Date < hoje))
-                .ToList();
-
-            // Busca por setor, responsável, data (dd/MM/aaaa ou aaaa-MM-dd) ou nome do plano
-            if (!string.IsNullOrEmpty(busca))
+            var vazio = new PlanosIndexViewModel
             {
-                var termo = busca.ToLowerInvariant();
-                cartoes = cartoes.Where(c =>
-                    c.Setor.ToLowerInvariant().Contains(termo)
-                    || c.Responsavel.ToLowerInvariant().Contains(termo)
-                    || c.Plano.DescricaoDesvio.ToLowerInvariant().Contains(termo)
-                    || c.Plano.Prazo.ToDateTime().ToString("dd/MM/yyyy").Contains(termo)
-                    || c.Plano.Prazo.ToDateTime().ToString("yyyy-MM-dd").Contains(termo))
-                    .ToList();
-            }
-
-            cartoes = cartoes.OrderBy(c => c.Plano.Prazo.ToDateTime()).ToList();
-
-            // Não conformidades que ainda não viraram plano
-            var naoConformes = await _db.Collection(Colecoes.ResultadosInspecao)
-                .WhereEqualTo(nameof(ResultadoInspecao.RespostaColetada), RespostasPadrao.NaoConforme)
-                .GetSnapshotAsync();
-            var comPlano = planos.Select(p => p.IdResultadoInspecao).ToHashSet();
-            int semPlano = naoConformes.Documents.Count(d => !comPlano.Contains(d.Id));
-
-            return View(new PlanosIndexViewModel
-            {
-                Cartoes = cartoes,
                 Situacao = situacao,
                 Busca = busca,
-                Contagens = contagens,
-                NaoConformidadesSemPlano = semPlano
-            });
+                Contagens = StatusPlano.PorSituacao.ToDictionary(p => p.Key, _ => 0)
+            };
+
+            var vm = await FirestoreCotaHelper.ExecutarOuPadraoAsync(async () =>
+            {
+                var planos = (await Colecao.GetSnapshotAsync()).Documents
+                    .Select(d => d.ConvertTo<PlanoAcao5W2H>())
+                    .ToList();
+
+                var setoresPorPlano = await SetoresPorPlanoAsync(planos);
+                var usuarios = await NomesUsuariosAsync();
+                var hoje = DateTime.Today;
+
+                var contagens = StatusPlano.PorSituacao.ToDictionary(
+                    p => p.Key, p => planos.Count(x => x.Status == p.Value));
+
+                var statusDaAba = StatusPlano.PorSituacao[situacao];
+                var cartoes = planos
+                    .Where(p => p.Status == statusDaAba)
+                    .Select(p => new CartaoPlano(
+                        p,
+                        setoresPorPlano.TryGetValue(p.Id!, out var setor) ? setor : "—",
+                        usuarios.TryGetValue(p.IdResponsavelUsuario ?? "", out var resp) ? resp : "—",
+                        p.Status != StatusPlano.Concluido && p.Prazo.ToDateTime().Date < hoje))
+                    .ToList();
+
+                // Busca por setor, responsável, data (dd/MM/aaaa ou aaaa-MM-dd) ou nome do plano
+                if (!string.IsNullOrEmpty(busca))
+                {
+                    var termo = busca.ToLowerInvariant();
+                    cartoes = cartoes.Where(c =>
+                        c.Setor.ToLowerInvariant().Contains(termo)
+                        || c.Responsavel.ToLowerInvariant().Contains(termo)
+                        || c.Plano.DescricaoDesvio.ToLowerInvariant().Contains(termo)
+                        || c.Plano.Prazo.ToDateTime().ToString("dd/MM/yyyy").Contains(termo)
+                        || c.Plano.Prazo.ToDateTime().ToString("yyyy-MM-dd").Contains(termo))
+                        .ToList();
+                }
+
+                cartoes = cartoes.OrderBy(c => c.Plano.Prazo.ToDateTime()).ToList();
+
+                // Não conformidades que ainda não viraram plano
+                var naoConformes = await _db.Collection(Colecoes.ResultadosInspecao)
+                    .WhereEqualTo(nameof(ResultadoInspecao.RespostaColetada), RespostasPadrao.NaoConforme)
+                    .GetSnapshotAsync();
+                var comPlano = planos.Select(p => p.IdResultadoInspecao).ToHashSet();
+                int semPlano = naoConformes.Documents.Count(d => !comPlano.Contains(d.Id));
+
+                return new PlanosIndexViewModel
+                {
+                    Cartoes = cartoes,
+                    Situacao = situacao,
+                    Busca = busca,
+                    Contagens = contagens,
+                    NaoConformidadesSemPlano = semPlano
+                };
+            }, vazio, HttpContext);
+
+            return View(vm);
         }
 
         // ------------------------------------------------------------------

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+ï»¿using System.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using ProjetoISP.Baldan.Models;
 using ProjetoISP.Baldan.Services;
@@ -22,17 +22,18 @@ namespace ProjetoISP.Baldan.Controllers
         // Tela inicial (painel)
         public async Task<IActionResult> Index()
         {
-            var vm = DashboardViewModel.Exemplo();   // base: só "planos pendentes" e gráfico ainda de exemplo
-            await _painel.PreencherAsync(vm);        // o restante vem do Firestore
+            var vm = DashboardViewModel.Exemplo();   // base: sÃ³ "planos pendentes" e grÃ¡fico ainda de exemplo
+            if (!await FirestoreCotaHelper.ExecutarOuIgnorarAsync(() => _painel.PreencherAsync(vm), HttpContext))
+                vm = DashboardViewModel.Exemplo();
             return View(vm);
         }
 
         // GET: /Home/Recorrencias?de=2026-11-01&ate=2026-11-30&idSetor=abc123
-        // Alimenta o quadro "Recorrências registradas" (filtros por período e por setor).
+        // Alimenta o quadro "RecorrÃªncias registradas" (filtros por perÃ­odo e por setor).
         [HttpGet]
         public async Task<IActionResult> Recorrencias(DateTime? de, DateTime? ate, string? idSetor)
         {
-            // As datas chegam como dia inteiro (hora local); "ate" vale até o fim do dia.
+            // As datas chegam como dia inteiro (hora local); "ate" vale atÃ© o fim do dia.
             DateTime? deUtc = de.HasValue
                 ? DateTime.SpecifyKind(de.Value.Date, DateTimeKind.Local).ToUniversalTime()
                 : null;
@@ -41,9 +42,17 @@ namespace ProjetoISP.Baldan.Controllers
                 : null;
 
             if (deUtc.HasValue && ateUtc.HasValue && deUtc >= ateUtc)
-                return BadRequest("A data inicial não pode ser maior que a data final.");
+                return BadRequest("A data inicial nÃ£o pode ser maior que a data final.");
 
-            var lista = await _recorrencia.ListarReincidenciasAsync(deUtc, ateUtc, idSetor);
+            List<Reincidencia> lista;
+            try
+            {
+                lista = await _recorrencia.ListarReincidenciasAsync(deUtc, ateUtc, idSetor);
+            }
+            catch (Exception ex) when (ex.EhCotaExcedida())
+            {
+                return Json(new { total = 0, itens = Array.Empty<object>(), cotaExcedida = true });
+            }
 
             return Json(new
             {

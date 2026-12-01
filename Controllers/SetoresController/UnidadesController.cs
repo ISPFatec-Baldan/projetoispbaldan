@@ -1,6 +1,7 @@
-﻿using Google.Cloud.Firestore;
+using Google.Cloud.Firestore;
 using Microsoft.AspNetCore.Mvc;
 using ProjetoISP.Baldan.Models.Setores;
+using ProjetoISP.Baldan.Services;
 
 namespace ProjetoISP.Baldan.Controllers
 {
@@ -18,11 +19,15 @@ namespace ProjetoISP.Baldan.Controllers
         // GET: Unidades
         public async Task<IActionResult> Index()
         {
-            var snapshot = await Colecao.GetSnapshotAsync();
-            var unidades = snapshot.Documents
-                .Select(d => d.ConvertTo<Unidade>())
-                .OrderBy(u => u.Nome)
-                .ToList();
+            var unidades = await FirestoreCotaHelper.ExecutarOuPadraoAsync(async () =>
+            {
+                var snapshot = await Colecao.GetSnapshotAsync();
+                return snapshot.Documents
+                    .Select(d => d.ConvertTo<Unidade>())
+                    .OrderBy(u => u.Nome)
+                    .ToList();
+            }, new List<Unidade>(), HttpContext);
+
             return View(unidades);
         }
 

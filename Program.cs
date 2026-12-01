@@ -1,10 +1,11 @@
-using Google.Cloud.Firestore;
+Ôªøusing Google.Cloud.Firestore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Identity.Web;
 using Microsoft.Identity.Web.UI;
+using ProjetoISP.Baldan.Filters;
 using ProjetoISP.Baldan.Services;
 
 namespace TestAppMVC
@@ -25,22 +26,22 @@ namespace TestAppMVC
             builder.Services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
                 .AddMicrosoftIdentityWebApp(builder.Configuration.GetSection("AzureAd"));
 
-            // Quem n„o est· logado vai para a NOSSA tela de login (/Conta/Login),
-            // e n„o direto para a p·gina da Microsoft.
+            // Quem n√£o est√° logado vai para a NOSSA tela de login (/Conta/Login),
+            // e n√£o direto para a p√°gina da Microsoft.
             builder.Services.Configure<AuthenticationOptions>(options =>
                 options.DefaultChallengeScheme = CookieAuthenticationDefaults.AuthenticationScheme);
             builder.Services.Configure<CookieAuthenticationOptions>(
                 CookieAuthenticationDefaults.AuthenticationScheme,
                 options => options.LoginPath = "/Conta/Login");
 
-            // Todas as p·ginas exigem login, exceto as marcadas com [AllowAnonymous].
+            // Todas as p√°ginas exigem login, exceto as marcadas com [AllowAnonymous].
             builder.Services.AddAuthorization(options =>
                 options.FallbackPolicy = new AuthorizationPolicyBuilder()
                     .RequireAuthenticatedUser()
                     .Build());
 
             // Controllers/Views e telas de UI do Microsoft Identity
-            builder.Services.AddControllersWithViews()
+            builder.Services.AddControllersWithViews(options => options.Filters.Add<FirestoreCotaExceptionFilter>())
                 .AddMicrosoftIdentityUI();
 
             // Conexao com o Firestore (uma unica instancia para toda a aplicacao).
@@ -49,7 +50,7 @@ namespace TestAppMVC
                     "Firebase:ProjectId nao configurado no appsettings.json.");
             builder.Services.AddSingleton(_ => FirestoreDb.Create(projectId));
 
-            // Regras de recorrÍncia (avisos das perguntas e, depois, o painel)
+            // Regras de recorr√™ncia (avisos das perguntas e, depois, o painel)
             builder.Services.AddScoped<RecorrenciaService>();
             builder.Services.AddScoped<PainelService>();
             builder.Services.AddSingleton<VigenciaService>();
