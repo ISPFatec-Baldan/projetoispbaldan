@@ -1,4 +1,4 @@
-﻿using Google.Cloud.Firestore;
+using Google.Cloud.Firestore;
 using ProjetoISP.Baldan.Models.Checklist;
 using ProjetoISP.Baldan.Models.Inspecoes;
 using ProjetoISP.Baldan.Models.Setores;
@@ -20,13 +20,15 @@ namespace ProjetoISP.Baldan.Services
     public class RecorrenciaService
     {
         private readonly FirestoreDb _db;
+        private readonly FirestoreCacheService _cache;
 
         /// <summary>Quantos checklists seguidos "não aplicável" geram o aviso (padrão 10).</summary>
         public int UltimosChecklists { get; }
 
-        public RecorrenciaService(FirestoreDb db, IConfiguration configuracao)
+        public RecorrenciaService(FirestoreDb db, FirestoreCacheService cache, IConfiguration configuracao)
         {
             _db = db;
+            _cache = cache;
 
             // Opcional, no appsettings.json: "Recorrencia": { "UltimosChecklistsNaoAplicavel": 10 }
             var configurado = configuracao.GetValue<int?>("Recorrencia:UltimosChecklistsNaoAplicavel");
@@ -83,14 +85,14 @@ namespace ProjetoISP.Baldan.Services
         // ------------------------------------------------------------------
         public async Task<List<Reincidencia>> ListarReincidenciasAsync(DateTime? deUtc, DateTime? ateUtc, string? idSetor)
         {
-            Query consultaInspecoes = _db.Collection(Colecoes.Inspecoes);
+            Query consultaInspecoes = _db.Collection(Colecoes.Inspecoes)
+                .WhereEqualTo(nameof(InspecaoISP.Status), StatusInspecao.Finalizada);
             if (!string.IsNullOrEmpty(idSetor))
                 consultaInspecoes = consultaInspecoes.WhereEqualTo(nameof(InspecaoISP.IdSetor), idSetor);
 
             var inspecoesSnap = await consultaInspecoes.GetSnapshotAsync();
             var inspecoes = inspecoesSnap.Documents
                 .Select(d => (Id: d.Id, Dados: d.ConvertTo<InspecaoISP>()))
-                .Where(i => i.Dados.Status == StatusInspecao.Finalizada)
                 .ToList();
 
             if (inspecoes.Count == 0) return new List<Reincidencia>();
@@ -122,15 +124,15 @@ namespace ProjetoISP.Baldan.Services
                 .ToList();
             if (filtrados.Count == 0) return new List<Reincidencia>();
 
-            var setoresSnap = await _db.Collection(Colecoes.Setores).GetSnapshotAsync();
-            var nomesSetores = setoresSnap.Documents.ToDictionary(d => d.Id, d => d.ConvertTo<SetorArea>().Nome);
+            var setores = await _cache.ObterSetoresAsync();
+            var nomesSetores = setores.ToDictionary(s => s.Id!, s => s.Nome);
 
             // Texto da pergunta: o gravado na resposta; se faltar, o texto atual da pergunta
             Dictionary<string, string>? textosAtuais = null;
             if (filtrados.Any(a => string.IsNullOrEmpty(a.Value.Pergunta)))
             {
-                var itensSnap = await _db.Collection(Colecoes.ItensChecklist).GetSnapshotAsync();
-                textosAtuais = itensSnap.Documents.ToDictionary(d => d.Id, d => d.ConvertTo<ItemChecklist>().DescricaoPergunta);
+                var itens = await _cache.ObterItensChecklistAsync();
+                textosAtuais = itens.ToDictionary(i => i.Id!, i => i.DescricaoPergunta);
             }
 
             return filtrados

@@ -13,12 +13,18 @@ namespace ProjetoISP.Baldan.Controllers
     public class ModeloChecklistController : Controller
     {
         private readonly FirestoreDb _db;
+        private readonly FirestoreCacheService _cache;
         private readonly ChecklistService _checklists;
         private readonly VigenciaService _vigencia;
 
-        public ModeloChecklistController(FirestoreDb db, ChecklistService checklists, VigenciaService vigencia)
+        public ModeloChecklistController(
+            FirestoreDb db,
+            FirestoreCacheService cache,
+            ChecklistService checklists,
+            VigenciaService vigencia)
         {
             _db = db;
+            _cache = cache;
             _checklists = checklists;
             _vigencia = vigencia;
         }
@@ -33,14 +39,13 @@ namespace ProjetoISP.Baldan.Controllers
                 var agora = DateTime.UtcNow;
                 var lista = await _checklists.ListarAsync();
 
-                // Perguntas de cada checklist: vínculos ainda não encerrados, de perguntas ativas
-                var itensAtivos = (await _db.Collection(Colecoes.ItensChecklist).GetSnapshotAsync()).Documents
-                    .Where(d => d.ConvertTo<ItemChecklist>().Ativo)
-                    .Select(d => d.Id)
+                // Perguntas de cada checklist: vínculos ainda não encerrados, de perguntas ativas (via cache)
+                var itensAtivos = (await _cache.ObterItensChecklistAsync())
+                    .Where(i => i.Ativo && !string.IsNullOrEmpty(i.Id))
+                    .Select(i => i.Id!)
                     .ToHashSet();
 
-                var contagem = (await _db.Collection(Colecoes.ChecklistPerguntas).GetSnapshotAsync()).Documents
-                    .Select(d => d.ConvertTo<ChecklistPergunta>())
+                var contagem = (await _cache.ObterChecklistPerguntasAsync())
                     .Where(v => v.VigenteAte == null || v.VigenteAte.Value.ToDateTime() > agora)
                     .Where(v => itensAtivos.Contains(v.IdItemChecklist))
                     .GroupBy(v => v.IdModeloChecklist)
@@ -79,6 +84,7 @@ namespace ProjetoISP.Baldan.Controllers
             modelo.DataCriacao = Timestamp.GetCurrentTimestamp();
 
             await Colecao.AddAsync(modelo);
+            _cache.Invalidar(Colecoes.ModelosChecklist);
 
             TempData["Sucesso"] = "Checklist criado como rascunho. Cadastre as perguntas e depois ative.";
             return RedirectToAction(nameof(Index));
@@ -108,6 +114,7 @@ namespace ProjetoISP.Baldan.Controllers
             existente.Nome = modelo.Nome.Trim();
             existente.Versao = modelo.Versao.Trim();
             await Colecao.Document(id).SetAsync(existente);
+            _cache.Invalidar(Colecoes.ModelosChecklist);
 
             return RedirectToAction(nameof(Index));
         }
@@ -159,6 +166,7 @@ namespace ProjetoISP.Baldan.Controllers
             }
 
             await batch.CommitAsync();
+            _cache.Invalidar(Colecoes.ModelosChecklist);
 
             TempData["Sucesso"] = situacaoAlvo == SituacaoChecklist.Ativo
                 ? "Este checklist continua ativo."
@@ -199,6 +207,7 @@ namespace ProjetoISP.Baldan.Controllers
             }
 
             await batch.CommitAsync();
+            _cache.Invalidar(Colecoes.ModelosChecklist);
             TempData["Sucesso"] = "Agendamento cancelado. O checklist atual continua ativo.";
             return RedirectToAction(nameof(Index));
         }
@@ -353,6 +362,7 @@ namespace ProjetoISP.Baldan.Controllers
                 var batch = _db.StartBatch();
                 foreach (var escrita in bloco) escrita(batch);
                 await batch.CommitAsync();
+            _cache.Invalidar(Colecoes.ModelosChecklist);
             }
         }
     }

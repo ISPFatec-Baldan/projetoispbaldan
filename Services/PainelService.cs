@@ -1,4 +1,4 @@
-﻿using Google.Cloud.Firestore;
+using Google.Cloud.Firestore;
 using ProjetoISP.Baldan.Models;
 using ProjetoISP.Baldan.Models.Checklist;
 using ProjetoISP.Baldan.Models.Inspecoes;
@@ -11,12 +11,18 @@ namespace ProjetoISP.Baldan.Services
     public class PainelService
     {
         private readonly FirestoreDb _db;
+        private readonly FirestoreCacheService _cache;
         private readonly RecorrenciaService _recorrencia;
         private readonly ChecklistService _checklists;
 
-        public PainelService(FirestoreDb db, RecorrenciaService recorrencia, ChecklistService checklists)
+        public PainelService(
+            FirestoreDb db,
+            FirestoreCacheService cache,
+            RecorrenciaService recorrencia,
+            ChecklistService checklists)
         {
             _db = db;
+            _cache = cache;
             _recorrencia = recorrencia;
             _checklists = checklists;
         }
@@ -38,8 +44,8 @@ namespace ProjetoISP.Baldan.Services
             var inicioMesAnterior = ParaUtc(inicioMesLocal.AddMonths(-1));
 
             // ---------- setores e vínculos com checklists ----------
-            var setoresSnap = await _db.Collection(Colecoes.Setores).GetSnapshotAsync();
-            var setores = setoresSnap.Documents.ToDictionary(d => d.Id, d => d.ConvertTo<SetorArea>().Nome);
+            var setoresLista = await _cache.ObterSetoresAsync();
+            var setores = setoresLista.ToDictionary(s => s.Id!, s => s.Nome);
             vm.SetoresFiltro = setores
                 .OrderBy(s => s.Value)
                 .Select(s => new SetorOpcao(s.Key, s.Value))
@@ -112,10 +118,10 @@ namespace ProjetoISP.Baldan.Services
             vm.TendenciaReincidentes = null;
 
             // ---------- perguntas "não aplicáveis" repetidas ----------
-            var itensSnap = await _db.Collection(Colecoes.ItensChecklist).GetSnapshotAsync();
-            var idsAtivos = itensSnap.Documents
-                .Where(d => d.ConvertTo<ItemChecklist>().Ativo)
-                .Select(d => d.Id)
+            var itens = await _cache.ObterItensChecklistAsync();
+            var idsAtivos = itens
+                .Where(i => i.Ativo && !string.IsNullOrEmpty(i.Id))
+                .Select(i => i.Id!)
                 .ToList();
             var uso = await _recorrencia.AnalisarPerguntasAsync(idsAtivos);
             int perguntasNaoAplicaveis = uso.Values.Count(u => u.AvisoNaoAplicavel);

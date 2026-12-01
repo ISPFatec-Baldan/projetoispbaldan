@@ -11,10 +11,12 @@ namespace ProjetoISP.Baldan.Controllers
     public class SetorAreaController : Controller
     {
         private readonly FirestoreDb _db;
+        private readonly FirestoreCacheService _cache;
 
-        public SetorAreaController(FirestoreDb db)
+        public SetorAreaController(FirestoreDb db, FirestoreCacheService cache)
         {
             _db = db;
+            _cache = cache;
         }
 
         private CollectionReference Colecao => _db.Collection(Colecoes.Setores);
@@ -24,9 +26,7 @@ namespace ProjetoISP.Baldan.Controllers
         {
             var (setores, nomesUnidades) = await FirestoreCotaHelper.ExecutarOuPadraoAsync(async () =>
             {
-                var snapshot = await Colecao.GetSnapshotAsync();
-                var lista = snapshot.Documents
-                    .Select(d => d.ConvertTo<SetorArea>())
+                var lista = (await _cache.ObterSetoresAsync())
                     .OrderBy(s => s.Nome)
                     .ToList();
                 var nomes = await NomesUnidadesAsync();
@@ -70,6 +70,7 @@ namespace ProjetoISP.Baldan.Controllers
 
             setor.DataCriacao = Timestamp.GetCurrentTimestamp();
             await Colecao.AddAsync(setor);
+            _cache.Invalidar(Colecoes.Setores);
             return RedirectToAction(nameof(Index));
         }
 
@@ -107,6 +108,7 @@ namespace ProjetoISP.Baldan.Controllers
             existente.IdUnidade = setor.IdUnidade;
 
             await Colecao.Document(id).SetAsync(existente);
+            _cache.Invalidar(Colecoes.Setores);
             return RedirectToAction(nameof(Index));
         }
 
@@ -142,6 +144,7 @@ namespace ProjetoISP.Baldan.Controllers
             }
 
             await Colecao.Document(id).DeleteAsync();
+            _cache.Invalidar(Colecoes.Setores);
             return RedirectToAction(nameof(Index));
         }
 
@@ -157,23 +160,21 @@ namespace ProjetoISP.Baldan.Controllers
 
         private async Task<Dictionary<string, string>> NomesUnidadesAsync()
         {
-            var snapshot = await _db.Collection(Colecoes.Unidades).GetSnapshotAsync();
-            return snapshot.Documents.ToDictionary(d => d.Id, d => d.ConvertTo<Unidade>().Nome);
+            var unidades = await _cache.ObterUnidadesAsync();
+            return unidades.ToDictionary(u => u.Id!, u => u.Nome);
         }
 
         private async Task<string> NomeUnidadeAsync(string? idUnidade)
         {
             if (string.IsNullOrEmpty(idUnidade)) return "—";
 
-            var snapshot = await _db.Collection(Colecoes.Unidades).Document(idUnidade).GetSnapshotAsync();
-            return snapshot.Exists ? snapshot.ConvertTo<Unidade>().Nome : "—";
+            var unidades = await _cache.ObterUnidadesAsync();
+            return unidades.FirstOrDefault(u => u.Id == idUnidade)?.Nome ?? "—";
         }
 
         private async Task CarregarUnidadesAsync(string? selecionada = null)
         {
-            var snapshot = await _db.Collection(Colecoes.Unidades).GetSnapshotAsync();
-            var unidades = snapshot.Documents
-                .Select(d => d.ConvertTo<Unidade>())
+            var unidades = (await _cache.ObterUnidadesAsync())
                 .OrderBy(u => u.Nome)
                 .ToList();
 

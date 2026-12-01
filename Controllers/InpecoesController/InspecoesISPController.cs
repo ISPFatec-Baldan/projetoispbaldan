@@ -20,12 +20,18 @@ namespace ProjetoISP.Baldan.Controllers
         private static readonly string[] Periodos = { "semana", "mes", "todas" };
 
         private readonly FirestoreDb _db;
+        private readonly FirestoreCacheService _cache;
         private readonly ChecklistService _checklists;
         private readonly RespostaService _respostas;
 
-        public InspecoesISPController(FirestoreDb db, ChecklistService checklists, RespostaService respostas)
+        public InspecoesISPController(
+            FirestoreDb db,
+            FirestoreCacheService cache,
+            ChecklistService checklists,
+            RespostaService respostas)
         {
             _db = db;
+            _cache = cache;
             _checklists = checklists;
             _respostas = respostas;
         }
@@ -69,9 +75,10 @@ namespace ProjetoISP.Baldan.Controllers
                     .Take(200)
                     .ToList();
 
-                var setores = await NomesAsync<SetorArea>(Colecoes.Setores, s => s.Nome);
-                var usuarios = await NomesAsync<Usuario>(Colecoes.Usuarios, u => u.Nome);
-                var checklists = (await _checklists.ListarAsync()).ToDictionary(c => c.Id, c => $"{c.Dados.Nome} v{c.Dados.Versao}");
+                var setores = (await _cache.ObterSetoresAsync()).ToDictionary(s => s.Id!, s => s.Nome);
+                var usuarios = (await _cache.ObterUsuariosAsync()).ToDictionary(u => u.Id!, u => u.Nome);
+                var modelos = await _checklists.ListarAsync();
+                var checklists = modelos.ToDictionary(c => c.Id, c => $"{c.Dados.Nome} v{c.Dados.Versao}");
 
                 // Respostas das inspeções listadas (em blocos de 10)
                 var respostasPorInspecao = new Dictionary<string, List<ResultadoInspecao>>();
@@ -90,22 +97,10 @@ namespace ProjetoISP.Baldan.Controllers
                     }
                 }
 
-                // Total de perguntas de cada inspeção: as do checklist na data em que ela começou
-                var vinculosPorChecklist = new Dictionary<string, List<ChecklistPergunta>>();
-                foreach (var bloco in inspecoes.Select(i => i.Dados.IdModeloChecklist).Distinct().Chunk(10))
-                {
-                    var snap = await _db.Collection(Colecoes.ChecklistPerguntas)
-                        .WhereIn(nameof(ChecklistPergunta.IdModeloChecklist), bloco)
-                        .GetSnapshotAsync();
-
-                    foreach (var doc in snap.Documents)
-                    {
-                        var v = doc.ConvertTo<ChecklistPergunta>();
-                        if (!vinculosPorChecklist.TryGetValue(v.IdModeloChecklist, out var lista))
-                            vinculosPorChecklist[v.IdModeloChecklist] = lista = new List<ChecklistPergunta>();
-                        lista.Add(v);
-                    }
-                }
+                // Total de perguntas de cada inspeção: as do checklist na data em que ela começou (via cache)
+                var vinculosPorChecklist = (await _cache.ObterChecklistPerguntasAsync())
+                    .GroupBy(v => v.IdModeloChecklist)
+                    .ToDictionary(g => g.Key, g => g.ToList());
 
                 var linhas = new List<InspecaoLinha>();
                 foreach (var (id, dados) in inspecoes)
@@ -133,7 +128,12 @@ namespace ProjetoISP.Baldan.Controllers
                         dados.Status, total, respostas.Count, conformes, naoConformes, taxa));
                 }
 
-                var ativo = await _checklists.ObterAtivoAsync();
+                var agoraUtc = DateTime.UtcNow;
+                var ativo = modelos
+                    .Where(c => SituacaoChecklist.De(c.Dados, agoraUtc) == SituacaoChecklist.Ativo)
+                    .OrderByDescending(c => c.Dados.AtivoDesde!.Value.ToDateTime())
+                    .Select(c => $"{c.Dados.Nome} v{c.Dados.Versao}")
+                    .FirstOrDefault();
 
                 return new InspecoesIndexViewModel
                 {
@@ -143,7 +143,7 @@ namespace ProjetoISP.Baldan.Controllers
                     IdSetor = idSetor,
                     Status = status,
                     ApenasNaoConformes = ncs,
-                    ChecklistAtivo = ativo == null ? null : $"{ativo.Value.Dados.Nome} v{ativo.Value.Dados.Versao}"
+                    ChecklistAtivo = ativo
                 };
             }, vazio, HttpContext);
 
@@ -345,12 +345,12 @@ namespace ProjetoISP.Baldan.Controllers
 
         private async Task CarregarListasAsync()
         {
-            var setores = (await NomesAsync<SetorArea>(Colecoes.Setores, s => s.Nome))
-                .OrderBy(s => s.Value).Select(s => new { Id = s.Key, Nome = s.Value }).ToList();
+            var setores = (await _cache.ObterSetoresAsync())
+                .OrderBy(s => s.Nome).Select(s => new { s.Id, s.Nome }).ToList();
             ViewBag.Setores = new SelectList(setores, "Id", "Nome");
 
-            var usuarios = (await NomesAsync<Usuario>(Colecoes.Usuarios, u => u.Nome))
-                .OrderBy(u => u.Value).Select(u => new { Id = u.Key, Nome = u.Value }).ToList();
+            var usuarios = (await _cache.ObterUsuariosAsync())
+                .OrderBy(u => u.Nome).Select(u => new { u.Id, u.Nome }).ToList();
             ViewBag.Inspetores = new SelectList(usuarios, "Id", "Nome");
 
             var ativo = await _checklists.ObterAtivoAsync();
@@ -395,7 +395,7 @@ namespace ProjetoISP.Baldan.Controllers
 
             var itens = (await _db.Collection(Colecoes.ItensChecklist).GetSnapshotAsync()).Documents
                 .ToDictionary(d => d.Id, d => d.ConvertTo<ItemChecklist>());
-            var topicos = await NomesAsync<Topico>(Colecoes.Topicos, t => t.Nome);
+            var topicos = (await _cache.ObterTopicosAsync()).ToDictionary(t => t.Id!, t => t.Nome);
 
             // Plano de ação de cada resposta (resultado -> plano)
             var planoPorResultado = (await _db.Collection(Colecoes.PlanosAcao).GetSnapshotAsync()).Documents

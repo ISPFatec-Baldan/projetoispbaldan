@@ -53,6 +53,8 @@ namespace TestAppMVC
             // Regras de recorrência (avisos das perguntas e, depois, o painel)
             builder.Services.AddScoped<RecorrenciaService>();
             builder.Services.AddScoped<PainelService>();
+            builder.Services.AddMemoryCache();
+            builder.Services.AddSingleton<FirestoreCacheService>();
             builder.Services.AddSingleton<VigenciaService>();
             builder.Services.AddScoped<ChecklistService>();
             builder.Services.AddScoped<RespostaService>();

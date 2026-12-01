@@ -8,10 +8,12 @@ namespace ProjetoISP.Baldan.Controllers
     public class UnidadesController : Controller
     {
         private readonly FirestoreDb _db;
+        private readonly FirestoreCacheService _cache;
 
-        public UnidadesController(FirestoreDb db)
+        public UnidadesController(FirestoreDb db, FirestoreCacheService cache)
         {
             _db = db;
+            _cache = cache;
         }
 
         private CollectionReference Colecao => _db.Collection(Colecoes.Unidades);
@@ -21,9 +23,7 @@ namespace ProjetoISP.Baldan.Controllers
         {
             var unidades = await FirestoreCotaHelper.ExecutarOuPadraoAsync(async () =>
             {
-                var snapshot = await Colecao.GetSnapshotAsync();
-                return snapshot.Documents
-                    .Select(d => d.ConvertTo<Unidade>())
+                return (await _cache.ObterUnidadesAsync())
                     .OrderBy(u => u.Nome)
                     .ToList();
             }, new List<Unidade>(), HttpContext);
@@ -50,6 +50,7 @@ namespace ProjetoISP.Baldan.Controllers
             if (!ModelState.IsValid) return View(unidade);
 
             await Colecao.AddAsync(unidade);
+            _cache.Invalidar(Colecoes.Unidades);
             return RedirectToAction(nameof(Index));
         }
 
@@ -71,6 +72,7 @@ namespace ProjetoISP.Baldan.Controllers
             if (!ModelState.IsValid) return View(unidade);
 
             await Colecao.Document(id).SetAsync(unidade);
+            _cache.Invalidar(Colecoes.Unidades);
             return RedirectToAction(nameof(Index));
         }
 
@@ -100,6 +102,7 @@ namespace ProjetoISP.Baldan.Controllers
             }
 
             await Colecao.Document(id).DeleteAsync();
+            _cache.Invalidar(Colecoes.Unidades);
             return RedirectToAction(nameof(Index));
         }
 

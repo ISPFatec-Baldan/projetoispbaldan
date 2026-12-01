@@ -18,14 +18,20 @@ namespace ProjetoISP.Baldan.Controllers
         private static readonly string[] Situacoes = { "ativas", "aviso", "semchecklist", "desativadas" };
 
         private readonly FirestoreDb _db;
+        private readonly FirestoreCacheService _cache;
         private readonly RecorrenciaService _recorrencia;
         private readonly VigenciaService _vigencia;
         private readonly ChecklistService _checklists;
 
         public PerguntasController(
-            FirestoreDb db, RecorrenciaService recorrencia, VigenciaService vigencia, ChecklistService checklists)
+            FirestoreDb db,
+            FirestoreCacheService cache,
+            RecorrenciaService recorrencia,
+            VigenciaService vigencia,
+            ChecklistService checklists)
         {
             _db = db;
+            _cache = cache;
             _recorrencia = recorrencia;
             _vigencia = vigencia;
             _checklists = checklists;
@@ -54,9 +60,7 @@ namespace ProjetoISP.Baldan.Controllers
             {
                 var agora = DateTime.UtcNow;
 
-                var itens = (await Colecao.GetSnapshotAsync()).Documents
-                    .Select(d => d.ConvertTo<ItemChecklist>())
-                    .ToList();
+                var itens = await _cache.ObterItensChecklistAsync();
 
                 var topicos = await CarregarTopicosAsync();
                 var nomesTopicos = topicos.ToDictionary(t => t.Id!, t => t.Nome);
@@ -66,9 +70,8 @@ namespace ProjetoISP.Baldan.Controllers
                 var situacoes = modelos.ToDictionary(m => m.Id, m => SituacaoChecklist.De(m.Dados, agora));
                 var rotulos = modelos.ToDictionary(m => m.Id, m => $"{m.Dados.Nome} v{m.Dados.Versao}");
 
-                // Vínculos ainda não encerrados (vigentes, saindo ou entrando)
-                var vinculosAbertos = (await Vinculos.GetSnapshotAsync()).Documents
-                    .Select(d => d.ConvertTo<ChecklistPergunta>())
+                // Vínculos ainda não encerrados (vigentes, saindo ou entrando) — via cache
+                var vinculosAbertos = (await _cache.ObterChecklistPerguntasAsync())
                     .Where(v => v.VigenteAte == null || v.VigenteAte.Value.ToDateTime() > agora)
                     .Where(v => !string.IsNullOrWhiteSpace(v.IdModeloChecklist))
                     .Where(v => rotulos.ContainsKey(v.IdModeloChecklist))
@@ -221,6 +224,7 @@ namespace ProjetoISP.Baldan.Controllers
                 });
             }
             await batch.CommitAsync();
+            _cache.Invalidar(Colecoes.ItensChecklist, Colecoes.ChecklistPerguntas);
 
             TempData["Sucesso"] = checklists.Count == 0
                 ? "Pergunta cadastrada no banco. Vincule-a a um checklist quando quiser."
@@ -285,6 +289,7 @@ namespace ProjetoISP.Baldan.Controllers
 
             SincronizarVinculos(batch, id, atuais.Documents, desejados, situacoes, agora, _vigencia.InicioDeVigenciaUtc());
             await batch.CommitAsync();
+            _cache.Invalidar(Colecoes.ItensChecklist, Colecoes.ChecklistPerguntas);
 
             TempData["Sucesso"] = $"Pergunta atualizada. Em checklist ativo, as mudanças de vínculo passam a valer {_vigencia.TextoVigencia()}.";
             return RedirectToAction(nameof(Index), new { idChecklist = idChecklistAtual });
@@ -326,6 +331,8 @@ namespace ProjetoISP.Baldan.Controllers
                 batch.Set(Colecao.Document(id), item);
                 SincronizarVinculos(batch, id, vinculos, new HashSet<string>(), situacoes, agora, _vigencia.InicioDeVigenciaUtc());
                 await batch.CommitAsync();
+                _cache.Invalidar(Colecoes.ItensChecklist, Colecoes.ChecklistPerguntas);
+            _cache.Invalidar(Colecoes.ItensChecklist, Colecoes.ChecklistPerguntas);
 
                 TempData["Sucesso"] = $"Pergunta desativada. Ela sai dos checklists ativos {_vigencia.TextoVigencia()} e continua no histórico.";
             }
@@ -340,6 +347,8 @@ namespace ProjetoISP.Baldan.Controllers
 
                 batch.Delete(Colecao.Document(id));
                 await batch.CommitAsync();
+                _cache.Invalidar(Colecoes.ItensChecklist, Colecoes.ChecklistPerguntas);
+            _cache.Invalidar(Colecoes.ItensChecklist, Colecoes.ChecklistPerguntas);
 
                 TempData["Sucesso"] = "Pergunta excluída.";
             }
@@ -374,6 +383,7 @@ namespace ProjetoISP.Baldan.Controllers
                 }
             }
             await batch.CommitAsync();
+            _cache.Invalidar(Colecoes.ItensChecklist, Colecoes.ChecklistPerguntas);
 
             TempData["Sucesso"] = "Pergunta reativada.";
             return RedirectToAction(nameof(Index), new { situacao = "desativadas", idChecklist = "todas" });
@@ -396,6 +406,7 @@ namespace ProjetoISP.Baldan.Controllers
                 return Json(new { id = igual.Id, nome = igual.ConvertTo<Topico>().Nome, existente = true });
 
             var documento = await _db.Collection(Colecoes.Topicos).AddAsync(new Topico { Nome = nome });
+            _cache.Invalidar(Colecoes.Topicos);
             return Json(new { id = documento.Id, nome, existente = false });
         }
 
@@ -433,9 +444,7 @@ namespace ProjetoISP.Baldan.Controllers
 
         private async Task<List<Topico>> CarregarTopicosAsync()
         {
-            var snapshot = await _db.Collection(Colecoes.Topicos).GetSnapshotAsync();
-            return snapshot.Documents
-                .Select(d => d.ConvertTo<Topico>())
+            return (await _cache.ObterTopicosAsync())
                 .OrderBy(t => t.Nome)
                 .ToList();
         }

@@ -1,4 +1,4 @@
-﻿using Google.Cloud.Firestore;
+using Google.Cloud.Firestore;
 using ProjetoISP.Baldan.Models.Checklist;
 
 namespace ProjetoISP.Baldan.Services
@@ -6,20 +6,15 @@ namespace ProjetoISP.Baldan.Services
     /// <summary>Consultas sobre os checklists (qual está ativo, situação de cada um).</summary>
     public class ChecklistService
     {
-        private readonly FirestoreDb _db;
+        private readonly FirestoreCacheService _cache;
 
-        public ChecklistService(FirestoreDb db)
+        public ChecklistService(FirestoreCacheService cache)
         {
-            _db = db;
+            _cache = cache;
         }
 
-        public async Task<List<(string Id, ModeloChecklist Dados)>> ListarAsync()
-        {
-            var snapshot = await _db.Collection(Colecoes.ModelosChecklist).GetSnapshotAsync();
-            return snapshot.Documents
-                .Select(d => (Id: d.Id, Dados: d.ConvertTo<ModeloChecklist>()))
-                .ToList();
-        }
+        public Task<List<(string Id, ModeloChecklist Dados)>> ListarAsync() =>
+            _cache.ObterModelosChecklistAsync();
 
         /// <summary>O checklist ativo na data informada (por padrão, agora). Só um fica ativo por vez.</summary>
         public async Task<(string Id, ModeloChecklist Dados)?> ObterAtivoAsync(DateTime? emUtc = null)

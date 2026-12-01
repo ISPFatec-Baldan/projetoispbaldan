@@ -17,10 +17,12 @@ namespace ProjetoISP.Baldan.Controllers
     public class PlanoAcao5W2HController : Controller
     {
         private readonly FirestoreDb _db;
+        private readonly FirestoreCacheService _cache;
 
-        public PlanoAcao5W2HController(FirestoreDb db)
+        public PlanoAcao5W2HController(FirestoreDb db, FirestoreCacheService cache)
         {
             _db = db;
+            _cache = cache;
         }
 
         private CollectionReference Colecao => _db.Collection(Colecoes.PlanosAcao);
@@ -510,8 +512,8 @@ namespace ProjetoISP.Baldan.Controllers
         private async Task<Dictionary<string, string>> SetoresPorPlanoAsync(IEnumerable<PlanoAcao5W2H> planos)
         {
             var lista = planos.ToList();
-            var setores = (await _db.Collection(Colecoes.Setores).GetSnapshotAsync()).Documents
-                .ToDictionary(d => d.Id, d => d.ConvertTo<SetorArea>().Nome);
+            var setores = (await _cache.ObterSetoresAsync())
+                .ToDictionary(s => s.Id!, s => s.Nome);
 
             var idsResultados = lista.Select(p => p.IdResultadoInspecao)
                 .Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
@@ -542,8 +544,7 @@ namespace ProjetoISP.Baldan.Controllers
 
         private async Task<Dictionary<string, string>> NomesUsuariosAsync()
         {
-            var snapshot = await _db.Collection(Colecoes.Usuarios).GetSnapshotAsync();
-            return snapshot.Documents.ToDictionary(d => d.Id, d => d.ConvertTo<Usuario>().Nome);
+            return (await _cache.ObterUsuariosAsync()).ToDictionary(u => u.Id!, u => u.Nome);
         }
 
         // Dropdowns do formulário: responsáveis e (na criação sem origem) não conformidades sem plano
