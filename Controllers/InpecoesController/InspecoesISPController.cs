@@ -75,8 +75,12 @@ namespace ProjetoISP.Baldan.Controllers
                     .Select(i => (Id: i.Id!, Dados: i))
                     .ToList();
 
-                var setores = (await _cache.ObterSetoresAsync()).ToDictionary(s => s.Id!, s => s.Nome);
-                var usuarios = (await _cache.ObterUsuariosAsync()).ToDictionary(u => u.Id!, u => u.Nome);
+                var setores = (await _cache.ObterSetoresAsync())
+                    .Where(s => !string.IsNullOrEmpty(s.Id))
+                    .ToDictionary(s => s.Id!, s => s.Nome);
+                var usuarios = (await _cache.ObterUsuariosAsync())
+                    .Where(u => !string.IsNullOrEmpty(u.Id))
+                    .ToDictionary(u => u.Id!, u => u.Nome);
                 var modelos = await _checklists.ListarAsync();
                 var checklists = modelos.ToDictionary(c => c.Id, c => $"{c.Dados.Nome} v{c.Dados.Versao}");
 
@@ -86,6 +90,7 @@ namespace ProjetoISP.Baldan.Controllers
 
                 // Total de perguntas de cada inspeção: as do checklist na data em que ela começou (via cache)
                 var vinculosPorChecklist = (await _cache.ObterChecklistPerguntasAsync())
+                    .Where(v => !string.IsNullOrWhiteSpace(v.IdModeloChecklist))
                     .GroupBy(v => v.IdModeloChecklist)
                     .ToDictionary(g => g.Key, g => g.ToList());
 
@@ -224,34 +229,41 @@ namespace ProjetoISP.Baldan.Controllers
             return RedirectToAction(nameof(Details), "InspecoesISP", new { id }, "p_" + idItem);
         }
 
-        // POST: Finalizar  (todas as perguntas precisam estar respondidas)
+        // POST: Finalizar  (grava todas as respostas do rascunho no navegador e finaliza a inspeção)
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Finalizar(string id)
+        public async Task<IActionResult> Finalizar(string id, string? respostasJson)
         {
             var inspecao = await ObterAsync(id);
             if (inspecao == null) return NotFound();
 
-            if (inspecao.Status != StatusInspecao.EmAndamento)
+            List<RespostaLoteItem> itens;
+            try
             {
-                TempData["Erro"] = "Só inspeções em andamento podem ser finalizadas.";
+                itens = string.IsNullOrWhiteSpace(respostasJson)
+                    ? new List<RespostaLoteItem>()
+                    : System.Text.Json.JsonSerializer.Deserialize<List<RespostaLoteItem>>(
+                        respostasJson,
+                        new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                      ?? new List<RespostaLoteItem>();
+            }
+            catch
+            {
+                TempData["Erro"] = "Não foi possível ler as respostas enviadas. Tente finalizar novamente.";
                 return RedirectToAction(nameof(Details), new { id });
             }
 
-            var vm = await MontarDetalheAsync(id, inspecao);
-            if (vm.Respondidas < vm.Total)
+            var resultado = await _respostas.RegistrarLoteEFinalizarAsync(id, inspecao, itens);
+            if (!resultado.Sucesso)
             {
-                TempData["Erro"] = $"Faltam {vm.Total - vm.Respondidas} pergunta(s) para finalizar a inspeção.";
+                TempData["Erro"] = resultado.Erro;
                 return RedirectToAction(nameof(Details), new { id });
             }
 
-            inspecao.Status = StatusInspecao.Finalizada;
-            inspecao.DataHoraFim = Timestamp.GetCurrentTimestamp();
-            await Colecao.Document(id).SetAsync(inspecao);
             _cache.Invalidar(Colecoes.Inspecoes);
+            _cache.Invalidar(Colecoes.ResultadosInspecao);
             _cache.InvalidarResumoInspecao(id);
-
-            TempData["Sucesso"] = "Inspeção finalizada.";
+            TempData["Sucesso"] = "Inspeção finalizada e respostas registradas.";
             return RedirectToAction(nameof(Details), new { id });
         }
 
@@ -391,7 +403,9 @@ namespace ProjetoISP.Baldan.Controllers
             var itens = (await _cache.ObterItensChecklistAsync())
                 .Where(i => !string.IsNullOrEmpty(i.Id))
                 .ToDictionary(i => i.Id!, i => i);
-            var topicos = (await _cache.ObterTopicosAsync()).ToDictionary(t => t.Id!, t => t.Nome);
+            var topicos = (await _cache.ObterTopicosAsync())
+                .Where(t => !string.IsNullOrEmpty(t.Id))
+                .ToDictionary(t => t.Id!, t => t.Nome);
 
             // Plano de ação de cada resposta (resultado -> plano), a partir do cache de planos
             var planoPorResultado = (await _cache.ObterPlanosAsync())

@@ -1,4 +1,4 @@
-﻿/* Inspeções - usa as variáveis de cor do isp.css */
+/* Inspeções - usa as variáveis de cor do isp.css */
 
 .filtros-inspecoes {
     display: flex;
@@ -52,6 +52,82 @@
     .progresso-barra.completa {
         background: var(--cor-sucesso);
     }
+
+/* ----- Formulário estilo Google Forms (respostas inline) ----- */
+.resposta-formulario {
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+.resposta-formulario.resposta-erro {
+    border: 2px solid var(--cor-perigo) !important;
+}
+
+.opcoes-google {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+.opcao-google {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border: 1.5px solid var(--cor-borda);
+    border-radius: 999px;
+    background: var(--cor-superficie);
+    font-weight: 600;
+    font-size: .9rem;
+    cursor: pointer;
+    user-select: none;
+    transition: all .15s ease;
+}
+
+    .opcao-google:hover {
+        border-color: var(--cor-primaria);
+    }
+
+    .opcao-google input[type="radio"] {
+        accent-color: var(--cor-primaria);
+        margin: 0;
+        cursor: pointer;
+    }
+
+    .opcao-google.opcao-conforme:has(input:checked) {
+        background: #ECFDF5;
+        border-color: var(--cor-sucesso);
+        color: var(--cor-sucesso);
+    }
+
+    .opcao-google.opcao-nc:has(input:checked) {
+        background: #FEF2F2;
+        border-color: var(--cor-perigo);
+        color: var(--cor-perigo);
+    }
+
+    .opcao-google.opcao-na:has(input:checked) {
+        background: #F3F4F6;
+        border-color: #6B7280;
+        color: #374151;
+    }
+
+.bloco-nc {
+    margin-top: 14px;
+    padding: 14px;
+    border-radius: 8px;
+    background: #FEF2F2;
+    border: 1px solid #FECACA;
+}
+
+.nc-foto-preview {
+    max-width: 220px;
+    max-height: 160px;
+    border-radius: 6px;
+    border: 1px solid var(--cor-borda);
+    object-fit: cover;
+    display: block;
+}
 
 /* ----- Tela da inspeção ----- */
 .resumo-inspecao {

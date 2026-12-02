@@ -134,14 +134,8 @@ namespace ProjetoISP.Baldan.Services
             vm.NaoConformidadesReincidentes = reincidencias.Count;
             vm.TendenciaReincidentes = null;
 
-            // ---------- perguntas "não aplicáveis" repetidas ----------
-            var itens = await _cache.ObterItensChecklistAsync();
-            var idsAtivos = itens
-                .Where(i => i.Ativo && !string.IsNullOrEmpty(i.Id))
-                .Select(i => i.Id!)
-                .ToList();
-            var uso = await _recorrencia.AnalisarPerguntasAsync(idsAtivos);
-            int perguntasNaoAplicaveis = uso.Values.Count(u => u.AvisoNaoAplicavel);
+            // A análise completa de "não aplicável" permanece na tela de Perguntas.
+            // Repeti-la aqui relia todo o histórico em cada visita ao painel.
 
             // ---------- planos de ação ----------
             var statusDosPlanos = (await _cache.ObterPlanosAsync()).Select(p => p.Status).ToList();
@@ -182,12 +176,6 @@ namespace ProjetoISP.Baldan.Services
                     detalhe, "alerta", "InspecoesISP"));
             }
 
-            if (perguntasNaoAplicaveis > 0)
-            {
-                alertas.Add(new AlertaItem(
-                    $"{perguntasNaoAplicaveis} {Plural(perguntasNaoAplicaveis, "pergunta", "perguntas")} não aplicável(is) nos últimos {_recorrencia.UltimosChecklists} checklists",
-                    "Considere revisar ou desativar.", "alerta", "ModeloChecklist"));
-            }
 
             if (vm.PlanosPendentesAnalise > 0)
             {

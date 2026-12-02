@@ -46,6 +46,7 @@ namespace ProjetoISP.Baldan.Controllers
                     .ToHashSet();
 
                 var contagem = (await _cache.ObterChecklistPerguntasAsync())
+                    .Where(v => !string.IsNullOrWhiteSpace(v.IdModeloChecklist))
                     .Where(v => v.VigenteAte == null || v.VigenteAte.Value.ToDateTime() > agora)
                     .Where(v => itensAtivos.Contains(v.IdItemChecklist))
                     .GroupBy(v => v.IdModeloChecklist)

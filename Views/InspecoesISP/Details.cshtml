@@ -1,4 +1,4 @@
-﻿@model ProjetoISP.Baldan.Models.Inspecoes.InspecaoDetalheViewModel
+@model ProjetoISP.Baldan.Models.Inspecoes.InspecaoDetalheViewModel
 @using ProjetoISP.Baldan.Models.Inspecoes
 
 @{
@@ -43,12 +43,12 @@
     </div>
 </div>
 
-<section class="resumo-inspecao" aria-label="Resumo">
-    <div class="resumo-cartao"><p class="resumo-rotulo">Respondidas</p><p class="resumo-valor">@Model.Respondidas/@Model.Total</p></div>
-    <div class="resumo-cartao"><p class="resumo-rotulo">Conformes</p><p class="resumo-valor sucesso">@Model.Conformes</p></div>
-    <div class="resumo-cartao"><p class="resumo-rotulo">Não conformes</p><p class="resumo-valor @(Model.NaoConformes > 0 ? "perigo" : "")">@Model.NaoConformes</p></div>
-    <div class="resumo-cartao"><p class="resumo-rotulo">Não aplicáveis</p><p class="resumo-valor">@Model.NaoAplicaveis</p></div>
-    <div class="resumo-cartao"><p class="resumo-rotulo">Conformidade</p><p class="resumo-valor">@(Model.Taxa is { } taxa ? $"{taxa:0}%" : "—")</p></div>
+<section class="resumo-inspecao" aria-label="Resumo" id="resumoInspecao" data-total="@Model.Total">
+    <div class="resumo-cartao"><p class="resumo-rotulo">Respondidas</p><p class="resumo-valor" id="kpiRespondidas">@Model.Respondidas/@Model.Total</p></div>
+    <div class="resumo-cartao"><p class="resumo-rotulo">Conformes</p><p class="resumo-valor sucesso" id="kpiConformes">@Model.Conformes</p></div>
+    <div class="resumo-cartao"><p class="resumo-rotulo">Não conformes</p><p class="resumo-valor @(Model.NaoConformes > 0 ? "perigo" : "")" id="kpiNaoConformes">@Model.NaoConformes</p></div>
+    <div class="resumo-cartao"><p class="resumo-rotulo">Não se aplica</p><p class="resumo-valor" id="kpiNaoAplicaveis">@Model.NaoAplicaveis</p></div>
+    <div class="resumo-cartao"><p class="resumo-rotulo">Conformidade</p><p class="resumo-valor" id="kpiTaxa">@(Model.Taxa is { } taxa ? $"{taxa:0}%" : "—")</p></div>
 </section>
 
 @if (Model.NaoConformesSemPlano > 0)
@@ -69,35 +69,39 @@
 
     @if (emAndamento)
     {
-        <form asp-action="Finalizar" asp-route-id="@Model.Id" method="post"
-              onsubmit="return confirm('Finalizar esta inspeção?');">
+        <span class="selo selo-neutro" id="avisoRascunho" title="Suas respostas ficam salvas no navegador até você finalizar a inspeção.">Rascunho salvo no navegador</span>
+        <form id="formFinalizar" asp-action="Finalizar" asp-route-id="@Model.Id" method="post">
+            <input type="hidden" name="respostasJson" id="respostasJson" />
             <button type="submit" class="btn btn-primary">Finalizar inspeção</button>
         </form>
-        <form asp-action="Cancelar" asp-route-id="@Model.Id" method="post"
+        <form asp-action="Cancelar" asp-route-id="@Model.Id" method="post" data-limpar-rascunho="true"
               onsubmit="return confirm('Cancelar esta inspeção?');">
             <button type="submit" class="btn btn-outline-secondary">Cancelar inspeção</button>
         </form>
     }
     @if (inspecao.Status != StatusInspecao.Finalizada)
     {
-        <form asp-action="Excluir" asp-route-id="@Model.Id" method="post"
+        <form asp-action="Excluir" asp-route-id="@Model.Id" method="post" data-limpar-rascunho="true"
               onsubmit="return confirm('Excluir esta inspeção e as respostas dela?');">
             <button type="submit" class="btn btn-outline-danger">Excluir</button>
         </form>
     }
 </div>
 
+<div id="alertaValidacao" class="alert alert-danger" hidden role="alert"></div>
+
 @if (!Model.Grupos.Any())
 {
     <div class="painel vazio">Este checklist não tinha perguntas na data em que a inspeção começou.</div>
 }
 
+<div id="formularioInspecao" data-inspecao-id="@Model.Id" data-em-andamento="@(emAndamento ? "true" : "false")">
 @foreach (var grupo in Model.Grupos)
 {
     <details class="grupo-resposta" open>
         <summary>
             <span class="grupo-nome">@grupo.Topico</span>
-            <span class="selo selo-neutro">@grupo.Perguntas.Count(p => p.Resposta != null)/@grupo.Perguntas.Count</span>
+            <span class="selo selo-neutro grupo-progresso">@grupo.Perguntas.Count(p => p.Resposta != null)/@grupo.Perguntas.Count</span>
         </summary>
 
         <ul class="lista-respostas">
@@ -113,119 +117,114 @@
                     _ => "selo-neutro"
                 };
 
-                <li class="resposta-linha" id="p_@pergunta.IdItem" data-estado="@estado">
-                    <div class="resposta-corpo">
-                        <p class="resposta-pergunta">@pergunta.Pergunta</p>
+                @if (emAndamento)
+                {
+                    var nomeRadio = $"resp_{pergunta.IdItem}";
+                    <li class="resposta-linha resposta-formulario" id="p_@pergunta.IdItem"
+                        data-item="@pergunta.IdItem" data-estado="@estado">
+                        <div class="resposta-corpo w-100">
+                            <p class="resposta-pergunta">@pergunta.Pergunta</p>
 
-                        @if (resposta == null)
-                        {
-                            <span class="selo selo-neutro">Sem resposta</span>
-                        }
-                        else
-                        {
-                            <div class="resposta-meta">
-                                <span class="selo @seloResposta">@resposta.RespostaColetada</span>
-                                <span>v@resposta.VersaoPergunta</span>
-                                <span>&middot; registrada em @resposta.DataRegistro.ToDateTime().ToLocalTime().ToString("dd/MM/yyyy HH:mm")</span>
+                            <div class="opcoes-google" role="radiogroup" aria-label="@pergunta.Pergunta">
+                                <label class="opcao-google opcao-conforme">
+                                    <input type="radio" name="@nomeRadio" value="@RespostasPadrao.Conforme"
+                                           checked="@(resposta?.RespostaColetada == RespostasPadrao.Conforme)" />
+                                    <span>Conforme</span>
+                                </label>
+                                <label class="opcao-google opcao-nc">
+                                    <input type="radio" name="@nomeRadio" value="@RespostasPadrao.NaoConforme"
+                                           checked="@(resposta?.RespostaColetada == RespostasPadrao.NaoConforme)" />
+                                    <span>Não Conforme</span>
+                                </label>
+                                <label class="opcao-google opcao-na">
+                                    <input type="radio" name="@nomeRadio" value="@RespostasPadrao.NaoAplicavel"
+                                           checked="@(resposta?.RespostaColetada == RespostasPadrao.NaoAplicavel)" />
+                                    <span>Não se Aplica</span>
+                                </label>
                             </div>
 
-                            @if (!string.IsNullOrWhiteSpace(resposta.Observacoes))
-                            {
-                                <p class="resposta-obs"><strong>Observações:</strong> @resposta.Observacoes</p>
-                            }
+                            <div class="bloco-nc" hidden="@(!naoConforme)">
+                                <div class="mt-3">
+                                    <label class="form-label" for="obs_@pergunta.IdItem">Observações</label>
+                                    <textarea id="obs_@pergunta.IdItem" class="form-control nc-obs" rows="3" maxlength="500"
+                                              placeholder="Descreva a não conformidade encontrada...">@resposta?.Observacoes</textarea>
+                                </div>
+                                <div class="mt-3">
+                                    <label class="form-label" for="foto_@pergunta.IdItem">Foto da não conformidade (obrigatória)</label>
+                                    <input id="foto_@pergunta.IdItem" type="file" accept="image/*" capture="environment"
+                                           class="form-control nc-foto-arquivo" />
+                                    <input type="hidden" class="nc-foto-caminho" value="@resposta?.FotoCaminho" />
+                                    <input type="url" class="form-control form-control-sm mt-2 nc-foto-url"
+                                           value="@resposta?.UrlFotoEvidencia"
+                                           placeholder="Ou cole o link da foto (https://...)" />
+                                    <div class="nc-foto-status mt-2" hidden="@(string.IsNullOrEmpty(resposta?.FotoCaminho))">
+                                        <span class="selo selo-sucesso nc-foto-nome">@resposta?.FotoCaminho</span>
+                                    </div>
+                                    <img class="nc-foto-preview mt-2" alt="Prévia da foto" hidden />
+                                </div>
+                            </div>
+                        </div>
+                    </li>
+                }
+                else
+                {
+                    <li class="resposta-linha" id="p_@pergunta.IdItem" data-estado="@estado">
+                        <div class="resposta-corpo">
+                            <p class="resposta-pergunta">@pergunta.Pergunta</p>
 
-                            @if (UrlValida(resposta.UrlFotoEvidencia))
+                            @if (resposta == null)
                             {
-                                <a class="resposta-foto" href="@resposta.UrlFotoEvidencia" target="_blank" rel="noopener noreferrer">
-                                    <img src="@resposta.UrlFotoEvidencia" alt="Foto da não conformidade" referrerpolicy="no-referrer" loading="lazy" />
-                                </a>
+                                <span class="selo selo-neutro">Sem resposta</span>
                             }
-                            else if (!string.IsNullOrWhiteSpace(resposta.FotoCaminho))
+                            else
                             {
-                                <span class="selo selo-neutro sem-foto">Foto guardada no armazenamento</span>
+                                <div class="resposta-meta">
+                                    <span class="selo @seloResposta">@(resposta.RespostaColetada == RespostasPadrao.NaoAplicavel ? "Não se Aplica" : resposta.RespostaColetada)</span>
+                                    <span>v@resposta.VersaoPergunta</span>
+                                    <span>&middot; registrada em @resposta.DataRegistro.ToDateTime().ToLocalTime().ToString("dd/MM/yyyy HH:mm")</span>
+                                </div>
+
+                                @if (!string.IsNullOrWhiteSpace(resposta.Observacoes))
+                                {
+                                    <p class="resposta-obs"><strong>Observações:</strong> @resposta.Observacoes</p>
+                                }
+
+                                @if (UrlValida(resposta.UrlFotoEvidencia))
+                                {
+                                    <a class="resposta-foto" href="@resposta.UrlFotoEvidencia" target="_blank" rel="noopener noreferrer">
+                                        <img src="@resposta.UrlFotoEvidencia" alt="Foto da não conformidade" referrerpolicy="no-referrer" loading="lazy" />
+                                    </a>
+                                }
+                                else if (!string.IsNullOrWhiteSpace(resposta.FotoCaminho))
+                                {
+                                    <span class="selo selo-neutro sem-foto">Foto anexada (@resposta.FotoCaminho)</span>
+                                }
+                                else if (naoConforme)
+                                {
+                                    <span class="selo selo-alerta sem-foto">Não conformidade sem foto</span>
+                                }
+                            }
+                        </div>
+
+                        <div class="resposta-acoes">
+                            @if (naoConforme && pergunta.IdPlano != null)
+                            {
+                                <a asp-controller="PlanoAcao5W2H" asp-action="Details" asp-route-id="@pergunta.IdPlano"
+                                   class="btn btn-sm btn-outline-secondary">Ver plano (@pergunta.StatusPlano)</a>
                             }
                             else if (naoConforme)
                             {
-                                <span class="selo selo-alerta sem-foto">Não conformidade sem foto</span>
+                                <a asp-controller="PlanoAcao5W2H" asp-action="Create" asp-route-idResultadoInspecao="@pergunta.IdResultado"
+                                   class="btn btn-sm btn-primary">Criar plano de ação</a>
                             }
-                        }
-                    </div>
-
-                    <div class="resposta-acoes">
-                        @if (resposta == null && emAndamento)
-                        {
-                            <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalResponder"
-                                    data-item="@pergunta.IdItem" data-texto="@pergunta.Pergunta">
-                                Responder
-                            </button>
-                        }
-                        else if (naoConforme && pergunta.IdPlano != null)
-                        {
-                            <a asp-controller="PlanoAcao5W2H" asp-action="Details" asp-route-id="@pergunta.IdPlano"
-                               class="btn btn-sm btn-outline-secondary">Ver plano (@pergunta.StatusPlano)</a>
-                        }
-                        else if (naoConforme)
-                        {
-                            <a asp-controller="PlanoAcao5W2H" asp-action="Create" asp-route-idResultadoInspecao="@pergunta.IdResultado"
-                               class="btn btn-sm btn-primary">Criar plano de ação</a>
-                        }
-                    </div>
-                </li>
+                        </div>
+                    </li>
+                }
             }
         </ul>
     </details>
 }
-
-@if (emAndamento)
-{
-    @* ===== Janela: responder (uso de teste; o celular usará a mesma regra) ===== *@
-    <div class="modal fade" id="modalResponder" tabindex="-1" aria-labelledby="tituloResponder" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
-            <form class="modal-content" asp-action="Responder" asp-route-id="@Model.Id" method="post">
-                <input type="hidden" name="idItem" />
-                <div class="modal-header">
-                    <h2 class="modal-title" id="tituloResponder">Responder pergunta</h2>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
-                </div>
-                <div class="modal-body">
-                    <p id="responderTexto" class="fw-semibold"></p>
-
-                    <div class="opcoes-resposta">
-                        <div class="form-check">
-                            <input class="form-check-input" type="radio" name="resposta" id="rConforme" value="@RespostasPadrao.Conforme" required />
-                            <label class="form-check-label" for="rConforme">@RespostasPadrao.Conforme</label>
-                        </div>
-                        <div class="form-check">
-                            <input class="form-check-input" type="radio" name="resposta" id="rNc" value="@RespostasPadrao.NaoConforme" />
-                            <label class="form-check-label" for="rNc">@RespostasPadrao.NaoConforme</label>
-                        </div>
-                        <div class="form-check">
-                            <input class="form-check-input" type="radio" name="resposta" id="rNa" value="@RespostasPadrao.NaoAplicavel" />
-                            <label class="form-check-label" for="rNa">@RespostasPadrao.NaoAplicavel</label>
-                        </div>
-                    </div>
-
-                    <label for="obs" class="form-label">Observações (opcional)</label>
-                    <textarea id="obs" name="observacoes" class="form-control" rows="3" maxlength="500"></textarea>
-
-                    <div id="blocoFoto" class="mt-3">
-                        <label for="urlFoto" class="form-label">Link da foto (obrigatório em não conformidade)</label>
-                        <input id="urlFoto" name="urlFoto" class="form-control" placeholder="https://..." />
-                    </div>
-
-                    <p class="modal-aviso mt-3 mb-0">
-                        No celular, a foto da não conformidade é <strong>tirada na hora</strong> e é obrigatória.
-                        Neste teste pelo computador, cole o link de uma imagem.
-                    </p>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="submit" class="btn btn-primary">Registrar resposta</button>
-                </div>
-            </form>
-        </div>
-    </div>
-}
+</div>
 
 @section Scripts {
     <script src="~/js/inspecoes.js" asp-append-version="true"></script>
