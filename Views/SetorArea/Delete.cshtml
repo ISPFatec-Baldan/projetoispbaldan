@@ -1,23 +1,25 @@
-﻿@model ProjetoISP.Baldan.Models.Setores.SetorArea
+@model ProjetoISP.Baldan.Models.Setores.SetorArea
 
 @{
     ViewData["Title"] = "Excluir setor";
+    Layout = "_LayoutISP";
 }
 
-<h1>Excluir setor</h1>
+<div class="pagina-topo">
+    <div><h1 class="pagina-titulo">Excluir setor</h1><p class="pagina-sub">Confirme a exclusão do registro selecionado.</p></div>
+</div>
 
-<h5 class="text-danger">Tem certeza de que deseja excluir este setor?</h5>
-
-<dl class="row">
-    <dt class="col-sm-2">Nome</dt>
-    <dd class="col-sm-10">@Model.Nome</dd>
-
-    <dt class="col-sm-2">Unidade</dt>
-    <dd class="col-sm-10">@ViewBag.NomeUnidade</dd>
-</dl>
-
-<form asp-action="Delete">
-    <input type="hidden" asp-for="Id" />
-    <button type="submit" class="btn btn-danger">Excluir</button>
-    <a asp-action="Index" class="btn btn-secondary">Cancelar</a>
-</form>
+<section class="painel-cadastro cadastro-detalhes">
+    <div class="alert alert-warning" role="alert">Tem certeza de que deseja excluir este setor? Esta ação não poderá ser desfeita.</div>
+    <dl class="cadastro-detalhes-grade">
+            <div class="cadastro-detalhe-item"><dt>Nome</dt><dd>@Model.Nome</dd></div>
+            <div class="cadastro-detalhe-item"><dt>Unidade</dt><dd>@ViewBag.NomeUnidade</dd></div>
+    </dl>
+    <form asp-action="Delete">
+        <input type="hidden" asp-for="Id" />
+        <div class="d-flex flex-wrap gap-2 pt-3">
+            <button type="submit" class="btn btn-danger">Confirmar exclusão</button>
+            <a asp-action="Index" class="btn btn-outline-secondary">Cancelar</a>
+        </div>
+    </form>
+</section>

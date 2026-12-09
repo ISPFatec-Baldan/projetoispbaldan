@@ -6,6 +6,45 @@
     if (!dados || !canvas || typeof Chart === 'undefined') return;
 
     const total = dados.valores.reduce((a, b) => a + b, 0);
+    // Rótulos permanentes: exibem valores sem exigir hover, sem alterar os dados do gráfico.
+    const rotulosVisiveis = {
+        id: 'ispRotulosVisiveis',
+        afterDatasetsDraw(chart) {
+            const { ctx } = chart;
+            const tipo = chart.config.type;
+            if (total === 0) return;
+            ctx.save();
+            ctx.font = '600 12px system-ui, -apple-system, Segoe UI, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            chart.data.datasets.forEach((dataset, datasetIndex) => {
+                const meta = chart.getDatasetMeta(datasetIndex);
+                meta.data.forEach((element, index) => {
+                    const valor = Number(dataset.data[index] ?? 0);
+                    if (!Number.isFinite(valor) || valor <= 0) return;
+                    const pct = (valor / total) * 100;
+                    const texto = tipo === 'doughnut' || tipo === 'pie'
+                        ? `${valor} (${pct.toFixed(0)}%)`
+                        : `${valor}`;
+                    const pos = element.tooltipPosition();
+                    if (tipo === 'doughnut' || tipo === 'pie') {
+                        // Não desenha rótulos em fatias muito estreitas para evitar sobreposição.
+                        if (pct < 5) return;
+                        ctx.fillStyle = '#FFFFFF';
+                        ctx.shadowColor = 'rgba(0,0,0,.45)';
+                        ctx.shadowBlur = 3;
+                        ctx.fillText(texto, pos.x, pos.y);
+                        ctx.shadowBlur = 0;
+                    } else {
+                        ctx.fillStyle = '#263238';
+                        const deslocamento = tipo === 'line' ? -13 : -9;
+                        ctx.fillText(texto, pos.x, pos.y + deslocamento);
+                    }
+                });
+            });
+            ctx.restore();
+        }
+    };
     let grafico;
     function render(tipo) {
         if (grafico) grafico.destroy();
@@ -22,6 +61,7 @@
                 tension: tipo === 'line' ? .35 : undefined,
                 fill: tipo === 'line' ? false : undefined
             }] },
+            plugins: [rotulosVisiveis],
             options: {
                 responsive: true, maintainAspectRatio: false,
                 cutout: donut ? '62%' : undefined,
